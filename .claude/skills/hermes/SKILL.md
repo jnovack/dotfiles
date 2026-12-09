@@ -64,6 +64,24 @@ Reply with <the file in full | the changed lines | the check's output>. Nothing 
 Save the prompt as a file in a fresh job directory under the scratchpad,
 such as `<scratchpad>/hermes/r1/prompt.txt`.
 
+## Show the operator every round
+
+The operator wants to watch each exchange, to judge whether Hermes is doing
+well (operator, 2026-12-09). For every round, status probes included:
+
+1. **Before sending**, print the prompt to the operator verbatim, in a
+   `text` fence, under a line naming the round (`Round 2 of 4 → Hermes:`).
+2. **After the reply**, print Hermes's final message verbatim (`reply.txt`)
+   in a `text` fence, with the `--- usage:` total, before your own review
+   of it. On a timeout, say so and show the probe's reply instead. If the
+   reply is a whole file over about 150 lines, show its first and last 40
+   lines and the `reply.txt` path.
+
+Your review comes after both and never replaces them. A subagent's output
+does not reach the operator, so when a subagent runs the rounds, its report
+must carry each prompt and final reply verbatim, and the main session
+prints them.
+
 ## Step 3: Send it
 
 ```sh
@@ -84,7 +102,7 @@ interface.
 
 | Exit | Meaning | Do |
 | --- | --- | --- |
-| 0 | Reply received | Review it (Step 4) |
+| 0 | Reply received | Show it to the operator, then review it (Step 4) |
 | 1 | Bad arguments, missing key file, or job already used | Fix the call; use a new job directory |
 | 2 | Timed out or curl failed | Send a status probe (below); do **not** resend the round |
 | 3 | Gateway answered with an error | Read the printed body; `gateway_auth_failed` means the key is wrong, tell the operator |
@@ -133,6 +151,29 @@ is tracked (the TODO note or retirement record). Then:
 
 Newest first. Each one: date, what happened, cost, the rule it gave.
 
+- **2026-12-09, proxmox-lxc skill (FEAT-LXCSKILL-01).** A two-line edit
+  to Hermes's own skill, with "change nothing else, don't re-verify",
+  still cost 118K (117K prompt, under 1K completion): the per-round
+  context load, not the work, sets the price. Rule: batch small fixes to
+  a skill into one round; never send a one-liner alone.
+- **2026-12-09, same work.** The brief named `keys/ansible.pub`, which is
+  gitignored, so Hermes had no copy and offered a different key it found
+  in the repo. Rule: check that every path a brief names exists where
+  Hermes looks (in git, for a clone) before sending, and have skills say
+  "stop if missing, never substitute".
+- **2026-12-09, same work.** Hermes's full-file reply was byte-identical
+  to the file on disk, so it served as the snapshot for the next fix
+  round's diff and saved a ~30K `cat` round. Rule: ask for the file in
+  full in the round that writes it, and diff the next round against that.
+- **2026-12-09, Dopbase install plan (TEST-DOPBASE-01).** A plan-only round
+  over three small script files cost 118K (107K prompt, 11K completion).
+  Of its six "problems found", one was a false positive: it said an unset
+  `var_arm64` forces a prompt, but the engine skips that check on amd64.
+  Hermes had not read the engine (community-scripts/core), and two other
+  findings were deliberate project choices. Rule: when asking Hermes to
+  find faults in code that calls an engine or library, name where that
+  code lives, or have it mark each claim it did not check against the
+  source; check every finding before relaying it.
 - **2026-12-09, hermes-send live check.** A one-line prompt with no tools
   ("reply OK") cost 14.8K tokens (14,754 prompt, 43 completion): Hermes's
   fixed cost per round, before any work. Rule: every round costs at least
