@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Send one prompt to Hermes's OpenAI-compatible gateway and print its reply.
+#
+# Usage: hermes-send [--timeout SECS] [--continue PREV_JOB] JOB PROMPT_FILE
+#
+#   JOB          directory for this round's files; created if missing. It
+#                must not already hold reply.json: one round per directory,
+#                so a resend never overwrites the reply it is retrying.
+#   PROMPT_FILE  the user message, as plain text.
+#   --continue   carry PREV_JOB's messages and reply as history. Each
+#                request is a fresh Hermes session, so history is the only
+#                memory a round has; leave it out when a fresh prompt with
+#                exact paths will do, since history is billed every round.
+#   --timeout    curl --max-time in seconds (default 900).
+#
+# Writes JOB/request.json, JOB/reply.json and JOB/reply.txt (the content,
+# without Hermes's reasoning), prints the content, then one line:
+#   --- usage: prompt=N completion=N total=N finish=REASON
+#
+# Exit status:
+#   0  reply received
+#   1  bad arguments or setup (missing file, JOB already used)
+#   2  curl failed or timed out. Hermes may still be working: send a
+#      read-only status probe in a new JOB instead of resending.
+#   3  the gateway answered without a reply (body printed)
+#
+# Environment: HERMES_URL (default https://hermes.oz.local:8642/v1),
+# HERMES_HEADER_FILE (default ~/.config/hermes/api-header, one line
+# "Authorization: Bearer ..."). The key is passed to curl by file and is
+# never printed.
+
+set -euo pipefail
+
+url="${HERMES_URL:-https://hermes.oz.local:8642/v1}"
+header_file="${HERMES_HEADER_FILE:-$HOME/.config/hermes/api-header}"
+timeout=900
+prev=""
+
+die() { echo "hermes-send: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --timeout) [ $# -ge 2 ] || die "--timeout needs a value"; timeout="$2"; shift 2 ;;
+    --continue) [ $# -ge 2 ] || die "--continue needs a job directory"; prev="$2"; shift 2 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    --) shift; break ;;
+    -*) die "unknown option: $1" ;;
+    *) break ;;
+  esac
+done
+
+[ $# -eq 2 ] || die "usage: hermes-send [--timeout SECS] [--continue PREV_JOB] JOB PROMPT_FILE"
+job="$1"
+prompt_file="$2"
+
+case "$timeout" in ''|*[!0-9]*) die "--timeout must be whole seconds" ;; esac
+[ -s "$prompt_file" ] || die "prompt file missing or empty: $prompt_file"
+[ -r "$header_file" ] || die "header file not readable: $header_file"
+[ -e "$job/reply.json" ] && die "$job already holds a reply; use a new JOB directory"
+if [ -n "$prev" ]; then
+  [ -r "$prev/request.json" ] && [ -r "$prev/reply.txt" ] \
+    || die "--continue: $prev has no request.json and reply.txt"
+fi
+
+mkdir -p "$job"
+
+if [ -n "$prev" ]; then
+  jq -n --slurpfile req "$prev/request.json" \
+        --rawfile answer "$prev/reply.txt" \
+        --rawfile prompt "$prompt_file" \
+    '{model: "hermes-agent",
+      messages: ($req[0].messages
+                 + [{role: "assistant", content: $answer},
+                    {role: "user", content: $prompt}])}' > "$job/request.json"
+else
+  jq -n --rawfile prompt "$prompt_file" \
+    '{model: "hermes-agent", messages: [{role: "user", content: $prompt}]}' \
+    > "$job/request.json"
+fi
+
+if ! curl -sS --max-time "$timeout" \
+     -H @"$header_file" -H 'Content-Type: application/json' \
+     -d @"$job/request.json" -o "$job/reply.json" \
+     "$url/chat/completions"; then
+  # A partial body is not a reply; remove it so the JOB can't be mistaken
+  # for a finished round.
+  rm -f "$job/reply.json"
+  echo "hermes-send: no reply (curl failed or timed out after ${timeout}s)." >&2
+  echo "Hermes may still be working. Send a read-only status probe in a new JOB; do not resend this round." >&2
+  exit 2
+fi
+
+if ! jq -e '.choices[0].message.content' "$job/reply.json" > /dev/null 2>&1; then
+  cat "$job/reply.json" >&2
+  echo >&2
+  echo "hermes-send: the gateway answered without a reply." >&2
+  exit 3
+fi
+
+jq -r '.choices[0].message.content' "$job/reply.json" > "$job/reply.txt"
+cat "$job/reply.txt"
+jq -r '"--- usage: prompt=\(.usage.prompt_tokens // "?") completion=\(.usage.completion_tokens // "?") total=\(.usage.total_tokens // "?") finish=\(.choices[0].finish_reason // "?")"' \
+  "$job/reply.json"

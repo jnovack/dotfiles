@@ -71,21 +71,27 @@ If `.local/TODO.md` does not exist, create it:
 ```markdown
 # TODO
 
-| Order | Priority | ID | Status | Effort | Summary |
-| --- | --- | --- | --- | --- | --- |
+| Order | Priority | ID | Type | Status | Effort | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
 ```
 
 For an older tracker, migrate its columns in place using the shared policy.
 Preserve row data and explicit operator ordering; do not reset existing priorities.
 
-### 4 — Assess priority and insert the row
+### 4 — Assess priority and type, then insert the row
 
 Read available dependency context and apply the shared priority/order policy.
 Use P2 if urgency is unknown; capture unresolved prerequisites in Ordering notes.
+
+Assess `Type` from the description using the closed set in
+[Type](../docs/README.todo-commands.md#type): `bug`, `feat`, `refactor`,
+`test`, `docs` or `task`. Judge the kind of change, not the ID prefix. When it
+is unclear, use `task`; `/todo-spec` corrects it.
+
 Insert the row at its assessed queue position, then renumber all Order values:
 
 ```text
-| <Order> | <P0|P1|P2|P3> | <ID> | raw | — | <description, truncated to ~80 chars> |
+| <Order> | <P0|P1|P2|P3> | <ID> | <Type> | raw | — | <description, truncated to ~80 chars> |
 ```
 
 `Effort` starts as `—`. It is a guess at how much code, time, and token budget
@@ -98,7 +104,7 @@ Create the directory if it does not exist.
 
 ### 6 — Report
 
-- State the generated ID, assessed Priority and Order, with the impact/dependency reason.
+- State the generated ID, assessed Type, Priority and Order, with the impact/dependency reason.
 - Report queue changes and the next eligible ready item or preparation step.
 - Confirm the row was added to `.local/TODO.md`.
 - Suggest next step: `/todo-spec <id>`

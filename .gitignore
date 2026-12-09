@@ -4,3 +4,5 @@ code/android/src/templates/.gradle/
 code/android/src/templates/build/
 # Written by Claude Code's account skill sync; holds org-internal skills.
 .claude/skills/synced/
+# Deleted skills land here; they are not ours to commit.
+.claude/skills/.trash/

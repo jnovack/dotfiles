@@ -166,9 +166,15 @@ heavy effort on a light model; a subtle concurrency fix is the reverse.
 Record the estimate. `/todo-plan` revises it if enumerating the steps changes
 the picture.
 
+Also confirm `Type` against the spec, using the closed set in
+[Type](../docs/README.todo-commands.md#type). `/todo-add` guessed it from the
+raw text; correct it if the grounded change is a different kind. Never rename
+the ID to match.
+
 ### 8 — Update .local/TODO.md
 
-Change the item's status from `raw` to `spec'd`, and set `Effort` from step 7.
+Change the item's status from `raw` to `spec'd`, set `Effort` from step 7, and
+write the confirmed `Type`.
 Reassess its Priority and Order using the verified impact and dependencies,
 then maintain the remaining queue under the shared policy. Correct stale
 blocker notes with evidence; do not promote other items or overwrite explicit
@@ -176,7 +182,8 @@ operator assignments. Migrate older tracker columns in place if needed.
 
 ### 9 — Report
 
-Confirm the spec was written. State Effort, Priority and Order with their reasons;
+Confirm the spec was written. State Type (and whether it changed), Effort,
+Priority and Order with their reasons;
 report queue changes and the next eligible ready item or preparation step.
 State what the verification pass found — claims corrected, preconditions added,
 or "clean" — and name anything left as a known risk. Suggest next step:

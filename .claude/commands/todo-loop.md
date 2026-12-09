@@ -354,14 +354,16 @@ tracker proves it.
 
 ```bash
 # Status snapshot (before every dispatch): one "ID|Status" line per row,
-# keyed by ID so Order renumbering and summary edits never show as changes
-awk -F'|' '/^\| [0-9]/ {gsub(/^ +| +$/, "", $4); gsub(/^ +| +$/, "", $5); print $4 "|" $5}' .local/TODO.md | sort > <sp>/todo-status-base.txt
+# keyed by ID so Order renumbering and summary edits never show as changes.
+# Columns are located by header name: a positional $4/$5 reads Type as Status
+# (Type sits between ID and Status), and every check below goes blind.
+awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort > <sp>/todo-status-base.txt
 # Duplicate IDs (before and after the dispatch; prints nothing when every ID is unique)
-awk -F'|' '/^\| [0-9]/ {gsub(/^ +| +$/, "", $4); print $4}' .local/TODO.md | sort | uniq -d
+awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; gsub(/^ +| +$/, "", id); print id}' .local/TODO.md | sort | uniq -d
 # Pre-dispatch HEAD (before a checkpoint dispatch)
 git rev-parse HEAD > <sp>/todo-pre-head.txt
 # Status now (after the dispatch)
-awk -F'|' '/^\| [0-9]/ {gsub(/^ +| +$/, "", $4); gsub(/^ +| +$/, "", $5); print $4 "|" $5}' .local/TODO.md | sort
+awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort
 # Row
 grep -F '| <ID> |' .local/TODO.md
 # Corrections

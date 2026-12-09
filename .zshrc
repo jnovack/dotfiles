@@ -282,3 +282,8 @@ _load_ca_bundle
 if [[ -f "$HOME/.zshrc.local" ]]; then
   source "$HOME/.zshrc.local"
 fi
+
+# Added by LM Studio CLI (lms)
+export PATH="$PATH:/Users/jnovack/.lmstudio/bin"
+# End of LM Studio CLI section
+

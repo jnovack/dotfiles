@@ -45,9 +45,21 @@ FILES
 
 .local/TODO.md FORMAT
 ──────────────────────
-  | Order | Priority | ID | Status | Effort | Summary |
-  | --- | --- | --- | --- | --- | --- |
-  | 1 | P1 | FEAT-REGISTRY-01 | ready | Medium | Migrate service to RegistryRunner |
+  | Order | Priority | ID | Type | Status | Effort | Summary |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | Migrate service to RegistryRunner |
+
+TYPE
+────
+  bug       Existing behavior is wrong; restore the intended behavior.
+  feat      New capability or deliberate visible behavior change.
+  refactor  Restructure without behavior change.
+  test      Test-only: guards, coverage, fixtures, test infra.
+  docs      Documentation or comments only.
+  task      Everything else: chores, lint, CI/build, measurement, ops.
+
+  Set by /todo-add, corrected by /todo-spec. Independent of the ID
+  prefix (IDs never change) and of Priority.
 
 PRIORITY AND ORDER
 ──────────────────
@@ -92,7 +104,7 @@ COMMANDS
 
   /todo-spec <id>
     Ask clarifying questions, write <id>.spec.md, bump to spec'd,
-    set the Effort column (Light/Medium/Heavy).
+    set the Effort column (Light/Medium/Heavy), confirm Type.
     Skips questions if the existing description is already detailed.
     Next: /todo-plan <id>
 

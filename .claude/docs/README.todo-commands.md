@@ -77,10 +77,10 @@ creates `.local/.gitignore` (`*` / `!.gitignore`) the first time it runs.
 ```markdown
 # TODO
 
-| Order | Priority | ID | Status | Effort | Summary |
-| --- | --- | --- | --- | --- | --- |
-| 1 | P1 | FEAT-REGISTRY-01 | ready | Medium | Migrate service to RegistryRunner |
-| 2 | P2 | TEST-SMOKE-01 | raw | — | Add smoke tests for get-* binaries |
+| Order | Priority | ID | Type | Status | Effort | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | Migrate service to RegistryRunner |
+| 2 | P2 | TEST-SMOKE-01 | test | raw | — | Add smoke tests for get-* binaries |
 ```
 
 The table is maintained by the skills. Do not edit status values by hand — use `/todo-ready` and let `/todo-next` and
@@ -89,9 +89,10 @@ The table is maintained by the skills. Do not edit status values by hand — use
 ## Priority and order
 
 This is the shared policy for every TODO command. `.local/TODO.md` owns
-`Priority` and `Order`, alongside status and effort; do not mirror these fields
-into spec/plan frontmatter. Read columns by header name, not fixed positions.
-Lifecycle status, priority, effort and model choice are independent.
+`Priority` and `Order`, alongside type, status and effort; do not mirror these
+fields into spec/plan frontmatter. Read columns by header name, not fixed
+positions. Lifecycle status, priority, type, effort and model choice are
+independent.
 
 | Priority | Meaning |
 | --- | --- |
@@ -111,9 +112,11 @@ an explicit assignment, report it and ask before changing that assignment.
 
 1. Re-read the current tracker before writing; preserve unrelated edits and
    all existing IDs, summaries, effort and statuses except the command's own
-   authorized lifecycle transition. Add missing `Order`, `Priority` or
+   authorized lifecycle transition. Add missing `Order`, `Priority`, `Type` or
    `Effort` columns once for older trackers. Preserve existing priority values;
-   assess missing ones, using P2 when evidence is insufficient. Keep prior row
+   assess missing ones, using P2 when evidence is insufficient. Assess a
+   missing `Type` from each row's summary and ID prefix (see [Type](#type)).
+   Keep prior row
    order as the tie-breaker. Never clear a tracker to recreate its table.
 2. Check explicit prerequisites in active specs/plans and raw-item summaries;
    contextual references and file overlap alone are not blockers. A retired
@@ -166,6 +169,31 @@ equally urgent additions retain existing tie order. A P2 prerequisite stays
 before its P1 dependent. Retiring that prerequisite removes its row and
 renumbers the queue; its dependent retains its current lifecycle status.
 Reprioritizing a raw item never makes it executable.
+
+## Type
+
+`Type` says what kind of change the item is. It is a closed set; pick the one
+that describes the end state of the change, not the words in the description.
+
+| Type | Meaning |
+| --- | --- |
+| bug | Existing behavior is wrong; the change restores the intended behavior. |
+| feat | New capability, or a deliberate change to user- or operator-visible behavior. |
+| refactor | Restructures code without changing behavior. |
+| test | Test-only: new guards, coverage, fixtures or test infrastructure. |
+| docs | Documentation or comments only. |
+| task | Everything else: chores, lint cleanup, CI/build, dependency bumps, measurement, investigation, ops. |
+
+`/todo-add` assesses it from the description. `/todo-spec` corrects it once the
+item is grounded in the tree. A "fix" that turns out to need new behavior is
+`feat`, and a "bug" that is really a missing test is `test`. Later commands
+leave it alone unless the spec's scope changes.
+
+Type is independent of the ID's category prefix. The prefix records what the
+item looked like at capture and names an area as often as a kind (`WEB`, `API`,
+`DB`). IDs are stable, so an item is never renamed when its Type changes:
+`FIX-FOO-01` with Type `feat` is valid. Type never sets Priority. A `bug` can be
+P3 and a `docs` item can be P1.
 
 ## Effort
 
