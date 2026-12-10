@@ -25,7 +25,8 @@ operator assignments; priority never substitutes for readiness.
   status is `in progress`, see **Retry after a failed checkpoint** below. For any other
   status, report the current status and the appropriate prior step, and stop.
 - Otherwise: select the eligible `ready` item with the smallest `Order`.
-  Verify hard dependencies and external prerequisites; skip blocked ready
+  Verify hard dependencies (start from the row's `Prerequisite` cell, then
+  the spec) and external prerequisites; skip blocked ready
   items and report why. If all ready items are blocked, report their blockers
   and stop. If no `ready` items exist: report "No ready items. Use `/todo-ready <id>` to mark a
   planned item ready." Report the lowest-Order item's required preparation

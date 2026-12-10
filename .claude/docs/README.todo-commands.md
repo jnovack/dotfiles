@@ -77,10 +77,10 @@ creates `.local/.gitignore` (`*` / `!.gitignore`) the first time it runs.
 ```markdown
 # TODO
 
-| Order | Priority | ID | Type | Status | Effort | Summary |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | Migrate service to RegistryRunner |
-| 2 | P2 | TEST-SMOKE-01 | test | raw | — | Add smoke tests for get-* binaries |
+| Order | Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | — | Migrate service to RegistryRunner |
+| 2 | P2 | TEST-SMOKE-01 | test | raw | — | FEAT-REGISTRY-01 | Add smoke tests for get-* binaries |
 ```
 
 The table is maintained by the skills. Do not edit status values by hand — use `/todo-ready` and let `/todo-next` and
@@ -89,7 +89,7 @@ The table is maintained by the skills. Do not edit status values by hand — use
 ## Priority and order
 
 This is the shared policy for every TODO command. `.local/TODO.md` owns
-`Priority` and `Order`, alongside type, status and effort; do not mirror these
+`Priority` and `Order`, alongside type, status, effort and prerequisite; do not mirror these
 fields into spec/plan frontmatter. Read columns by header name, not fixed
 positions. Lifecycle status, priority, type, effort and model choice are
 independent.
@@ -112,8 +112,10 @@ an explicit assignment, report it and ask before changing that assignment.
 
 1. Re-read the current tracker before writing; preserve unrelated edits and
    all existing IDs, summaries, effort and statuses except the command's own
-   authorized lifecycle transition. Add missing `Order`, `Priority`, `Type` or
-   `Effort` columns once for older trackers. Preserve existing priority values;
+   authorized lifecycle transition. Add missing `Order`, `Priority`, `Type`,
+   `Effort` or `Prerequisite` columns once for older trackers (`Prerequisite`
+   goes immediately before `Summary`; fill it per
+   [Prerequisite](#prerequisite)). Preserve existing priority values;
    assess missing ones, using P2 when evidence is insufficient. Assess a
    missing `Type` from each row's summary and ID prefix (see [Type](#type)).
    Keep prior row
@@ -124,6 +126,7 @@ an explicit assignment, report it and ask before changing that assignment.
    A `done` row still awaits checkpoint and is not a satisfied prerequisite.
    Missing IDs, dependency cycles and unmet external conditions remain
    blockers; record them rather than guessing that they are resolved.
+   Keep each row's `Prerequisite` cell in step with what this check finds.
 3. Put hard prerequisites before their dependents even when their stated
    priority is lower. Among independent items, place P0 before P1 before P2
    before P3. Within a priority, put actionable work before externally blocked
@@ -141,7 +144,8 @@ an explicit assignment, report it and ask before changing that assignment.
    completion, checkpoint failure or retirement, reassess affected priorities
    and the remaining queue. New findings go through the same assessment as
    other additions. On retirement, remove the row, resolve its dependency
-   notes against the archived evidence, and renumber remaining rows. Keep
+   notes against the archived evidence, drop the retired ID from every
+   `Prerequisite` cell, and renumber remaining rows. Keep
    historical references and existing sidecars intact. Never mark another
    item ready/done or retire it merely because it moved or became unblocked.
    Reordering does not interrupt or restart an in-progress item.
@@ -213,6 +217,40 @@ one-line concurrency fix is `Light` effort on `opus`.
 `/todo-add` writes `—`. `/todo-spec` sets the estimate once the item is grounded
 in the tree. `/todo-plan` revises it if enumerating the steps shows the item is
 bigger or smaller than the spec read.
+
+## Prerequisite
+
+`Prerequisite` lists the **immediate** prerequisites of the item: the tracker
+IDs that must be retired before this item can start, comma-separated, or `—`
+when there are none. Immediate means direct only. If `FEAT-BESZELAGENT-01`
+needs `FEAT-BESZEL-01`, which needs `FEAT-LXC-01`, the agent's cell is
+`FEAT-BESZEL-01`; the chain is read by following cells. Leave out an ID that
+another listed prerequisite already requires: an item that needs both
+`FEAT-VWBACKUP-01` and `FEAT-VAULTWD-01`, where the backup item itself needs
+`FEAT-VAULTWD-01`, lists only `FEAT-VWBACKUP-01`. Listing the whole chain
+would go stale every time an intermediate item changes.
+
+```markdown
+| 7 | P2 | FEAT-BESZEL-01 | feat | planned | Medium | FEAT-LXC-01 | Beszel hub LXC |
+| 8 | P2 | FEAT-BESZELAGENT-01 | feat | spec'd | Medium | FEAT-BESZEL-01 | Beszel agent on every host |
+```
+
+- Only tracker IDs go in the cell, including `done` rows still awaiting
+  checkpoint. External conditions (a host, a secret, an operator decision)
+  stay in `## Ordering notes`, which the cell does not replace.
+- Hard prerequisites only, as in step 2 of the queue policy: file overlap or a
+  contextual mention is not a prerequisite.
+- The spec's **Dependencies** section is the authority once a spec exists; the
+  cell mirrors its tracker-ID entries that are immediate. Before a spec, the
+  cell carries what the raw description states.
+- `/todo-add` fills it from the description (`—` when none is stated).
+  `/todo-spec` sets it from the grounded spec, `/todo-plan` corrects it if the
+  steps reveal a missing or false prerequisite, and `/todo-checkpoint` drops a
+  retired ID from every cell. A cell naming an ID that is neither in the
+  tracker nor retired in `.local/completed/` is a blocker to report, never to
+  delete silently.
+- Order still puts each prerequisite before its dependents; the column makes
+  that visible in the row, it does not change the ordering rule.
 
 ## ID format
 

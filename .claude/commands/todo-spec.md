@@ -173,8 +173,11 @@ the ID to match.
 
 ### 8 — Update .local/TODO.md
 
-Change the item's status from `raw` to `spec'd`, set `Effort` from step 7, and
-write the confirmed `Type`.
+Change the item's status from `raw` to `spec'd`, set `Effort` from step 7,
+write the confirmed `Type`, and set `Prerequisite` to the immediate tracker IDs
+in the spec's **Dependencies** (`—` if none; see
+[Prerequisite](../docs/README.todo-commands.md#prerequisite)). If the spec
+shows another row depends on this item, update that row's cell too.
 Reassess its Priority and Order using the verified impact and dependencies,
 then maintain the remaining queue under the shared policy. Correct stale
 blocker notes with evidence; do not promote other items or overwrite explicit

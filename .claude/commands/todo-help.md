@@ -45,9 +45,14 @@ FILES
 
 .local/TODO.md FORMAT
 ──────────────────────
-  | Order | Priority | ID | Type | Status | Effort | Summary |
-  | --- | --- | --- | --- | --- | --- | --- |
-  | 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | Migrate service to RegistryRunner |
+  | Order | Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | — | Migrate service to RegistryRunner |
+
+  Prerequisite: immediate (direct, not transitive) prerequisite IDs,
+  comma-separated, or —. Tracker IDs only; external blockers stay in
+  Ordering notes. Mirrors the spec's Dependencies; checkpoint drops
+  retired IDs. Full rule: ../docs/README.todo-commands.md#prerequisite
 
 TYPE
 ────

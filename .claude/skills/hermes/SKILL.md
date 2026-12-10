@@ -120,11 +120,23 @@ second session on the same files. Send this instead, in a new job directory
 Read-only status check. Change nothing, fix nothing, do not continue earlier work.
 1. Run: ls -la <the paths the round writes>
 2. Run: <the round's check> 2>&1 | tail -25
-3. Say in one line whether another session of yours is still working on this.
-Reply with the raw output of 1 and 2 and the one line. Nothing else.
+Reply with the raw output of 1 and 2. Nothing else.
 ```
 
-Wait while it says a session is still working. Then send only what is left.
+Don't ask Hermes whether the timed-out session is still running. The probe is
+a fresh session that can't see the others, and it answers "no" anyway (see
+Lessons, 2026-12-09 Vaultwarden round 1). Read the gateway's session list
+instead; it costs no tokens. The newest `api_server` session whose preview
+starts with the round's first line is that round; while its `last_active` is
+recent and `ended_at` is empty, it is still working:
+
+```sh
+curl -sS --max-time 15 -H @"$HOME/.config/hermes/api-header" \
+  "https://hermes.oz.local:8642/api/sessions?limit=5" |
+  jq -r '.data[] | [.id, .last_active, .ended_at, .input_tokens, (.preview // "" | .[:40])] | @tsv'
+```
+
+Wait while it is working, then send only what the probe shows is left.
 
 ## Step 4: Review the reply
 
@@ -150,6 +162,70 @@ is tracked (the TODO note or retirement record). Then:
 ## Lessons
 
 Newest first. Each one: date, what happened, cost, the rule it gave.
+
+- **2026-12-10, proxmox-lxc rewrite (rounds 14-14 check).** Claude wrote
+  the skill file and sent it inside the prompt for Hermes to write
+  verbatim (102.9K tokens, versus 400K+ for rounds where Hermes edits
+  its own skill). The hash differed only because Hermes's write tool
+  drops the final newline (same as round 9's pr-body.md). Rule: when a
+  verbatim write's hash differs, hash the draft minus its last byte
+  (`head -c <size-1>`) before asking for the file. Have Hermes read the
+  file before writing it: its write tool refuses to overwrite a file
+  that the task has not read.
+
+- **2026-12-10, Vaultwarden rounds 1-2 (FEAT-VAULTWD-01).** Round 1 (one
+  160-line playbook) cost ~1.79M input tokens over 37 API calls; round 2
+  (a doc fix, a README section, 5 tests) cost 1.07M over 17 calls, after a
+  restart had cleared the "hermes" masking. `GET /api/sessions` shows
+  `cache_read_tokens` 0 for every session: Hermes's model calls get no
+  prompt caching, so every API call re-bills the whole context. Rule: a
+  round's price is its call count times its context. Read
+  `api_call_count` and `tool_call_count` from `/api/sessions` after each
+  round (no tokens) and record them beside the usage. Restarting the
+  gateway (an `.env` change through the hermes role) clears the
+  in-memory redaction list.
+- **2026-12-10, Vaultwarden CT build (round 4).** The same kind of round
+  as Dopbase's 3.5M build cost 1.49M (22 API calls, 30 tool calls, about
+  26 minutes) when the prompt said to start the installer detached with
+  nohup and read only `tail -n 3` of its log, at most every 5 minutes.
+  Rule: for any long install, say both things in the prompt.
+
+- **2026-12-09, Vaultwarden round 1 (FEAT-VAULTWD-01).** A one-file
+  playbook round timed out at 900 s with nothing written. The status probe
+  (46.7K tokens) said "no other session of mine is working on this, and
+  nothing is waiting on a command approval", but Hermes's web UI showed
+  the round still running. A probe is a fresh session and can't see the
+  others. Rule: a probe reports file state only. Check liveness with
+  `GET /api/sessions` (no tokens; the round was still active 40 minutes
+  in, at 1.6M input tokens), and never resend on the probe's word.
+
+- **2026-12-09, PR #2 body edit (round 9).** The prompt said to run
+  `gh pr edit`. Hermes has no `gh` login (it uses a GitHub App token
+  through its `github-pr` skill), so `gh` started a device-code login and
+  the operator cancelled the round after 780K tokens. Rule: for repo
+  actions as the bot, hingle-mccringleberry (PR create, read, update,
+  close), don't ask Hermes to use `gh`; say "through your github-pr
+  helper", and add "never start a login or device-code flow; stop if
+  auth fails". `gh` stays fine for anything else, such as cloning or
+  reading public views or the public API.
+
+- **2026-12-09, Dopbase build + inventory PR (round 8).** Hermes's PR
+  added the 4 requested lines and also rewrote an unrelated comment:
+  `hermes-docker.yml` became `«redacted:secret-source»-docker.yml`. Its
+  output redaction leaked into a file it edited. The round cost 3.5M
+  tokens. Rule: review every PR diff line by line for edits outside the
+  ask (`gh pr diff`), and ask for `git diff origin/main --stat` in the
+  reply so stray changes show up as extra deletions.
+
+- **2026-12-09, proxmox-lxc dry run (FEAT-LXCSKILL-01 round 7).** A
+  read-only preflight round asked for "each check's raw output" and cost
+  1.05M tokens (1,018,687 prompt), ten times a skill-writing round: Hermes
+  pulled whole API listings and a DNS zone export into its context. It
+  also ran ping over SSH when its own CT lacked cap_net_raw, beyond the
+  one no-op SSH asked for. Rule: for live checks, ask for one line per
+  check (pass/fail plus the deciding value) and name the filter
+  (`jq`, `grep`) to apply at the source; say what to do if a check
+  cannot run, rather than leaving it to improvise.
 
 - **2026-12-09, proxmox-lxc skill (FEAT-LXCSKILL-01).** A two-line edit
   to Hermes's own skill, with "change nothing else, don't re-verify",

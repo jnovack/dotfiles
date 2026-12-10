@@ -364,8 +364,9 @@ awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i};
 git rev-parse HEAD > <sp>/todo-pre-head.txt
 # Status now (after the dispatch)
 awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort
-# Row
-grep -F '| <ID> |' .local/TODO.md
+# Row (matched in the ID column: a plain grep for '| <ID> |' also hits every
+# row whose Prerequisite cell names <ID>)
+awk -F'|' -v id='<ID>' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {v=$c["ID"]; gsub(/^ +| +$/, "", v); if (v==id) print}' .local/TODO.md
 # Corrections
 grep -n '^## Corrections' .local/todos/<ID>.plan.md
 # Completed files

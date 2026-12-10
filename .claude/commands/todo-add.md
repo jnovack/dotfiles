@@ -71,8 +71,8 @@ If `.local/TODO.md` does not exist, create it:
 ```markdown
 # TODO
 
-| Order | Priority | ID | Type | Status | Effort | Summary |
-| --- | --- | --- | --- | --- | --- | --- |
+| Order | Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+| --- | --- | --- | --- | --- | --- | --- | --- |
 ```
 
 For an older tracker, migrate its columns in place using the shared policy.
@@ -91,8 +91,13 @@ is unclear, use `task`; `/todo-spec` corrects it.
 Insert the row at its assessed queue position, then renumber all Order values:
 
 ```text
-| <Order> | <P0|P1|P2|P3> | <ID> | <Type> | raw | — | <description, truncated to ~80 chars> |
+| <Order> | <P0|P1|P2|P3> | <ID> | <Type> | raw | — | <immediate prerequisite IDs, or —> | <description, truncated to ~80 chars> |
 ```
+
+`Prerequisite` names only the tracker IDs the description says must be done
+first, and only the direct ones (see
+[Prerequisite](../docs/README.todo-commands.md#prerequisite)). Write `—` when
+none is stated; `/todo-spec` corrects it.
 
 `Effort` starts as `—`. It is a guess at how much code, time, and token budget
 the item needs to execute — not how hard the reasoning is — and it is filled in

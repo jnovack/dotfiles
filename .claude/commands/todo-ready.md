@@ -56,7 +56,8 @@ must learn that, not at 3am.
 
 ### 4 — Update .local/TODO.md
 
-Verify its hard dependencies and external prerequisites first. `ready` is
+Verify its hard dependencies (the row's `Prerequisite` cell, checked against
+the spec's **Dependencies**) and external prerequisites first. `ready` is
 approval of the plan, not a claim that it can run now, so one kind of unmet
 prerequisite does not block it: a **pending** one, which is a TODO item that
 is itself `ready` (or `in progress`/`done`) and sits earlier in the queue.

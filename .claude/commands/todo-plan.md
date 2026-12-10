@@ -249,6 +249,11 @@ Order from the concrete plan, dependencies and any newly verified impact.
 Maintain and renumber the queue under the shared policy, preserving explicit
 operator assignments and all unrelated lifecycle statuses.
 
+Re-check the `Prerequisite` column against the plan. If the Steps depend on
+another tracker item the spec did not name, or drop one it did, correct the
+spec's **Dependencies**, then the cell (immediate IDs only), and say so in the
+report.
+
 Re-check the `Effort` column against the enumerated Steps. `/todo-spec` set it
 from the grounded spec; if writing the concrete steps revealed the item is
 larger or smaller than it read (more files touched than expected, a migration

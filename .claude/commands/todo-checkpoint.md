@@ -45,7 +45,7 @@ criteria and the DoD checklist (core and any optional items declared).
 Also read the repository's conventions file, and note the item `/todo-next` would pick
 next (the eligible `ready` item with the smallest `Order`, excluding this one)
 plus any `planned` or `ready` item
-whose spec **Dependencies** cites this ID. This is a provisional list: step 5
+whose `Prerequisite` cell or spec **Dependencies** cites this ID. This is a provisional list: step 5
 reassesses the queue, and step 6 selects again after retirement.
 
 ### 2 — Review whatever has not been reviewed yet
@@ -387,7 +387,8 @@ past, and the operator does not revisit completed items.
 
 5. Reassess Priority/Order and blockers across the remaining queue using
    the shared policy. Resolve retired dependency notes from verified evidence
-   for raw/spec'd items too, without promoting their statuses. Renumber rows,
+   for raw/spec'd items too, without promoting their statuses. Drop the
+   retired ID from every row's `Prerequisite` cell (`—` when it empties). Renumber rows,
    then recompute the next eligible ready item before fixing ahead (step 6).
 
 6. **Commit the item with `git autocommit`.** This skill explicitly
