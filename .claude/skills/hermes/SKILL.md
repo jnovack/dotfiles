@@ -21,6 +21,12 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
 - Command approvals Hermes triggers appear in **its** dashboard, not in
   Claude's session. A round that waits on one looks like a stall: tell the
   operator to check the dashboard.
+- **Hermes does the work on its own skills, and the repo PRs it can open.**
+  Claude asks, verifies the result, and sends revisions. Each revision is
+  surgical: one numbered fix per line, naming the section, the change and
+  the reason. Never draft a whole skill for Hermes to write verbatim; that
+  was the practice until the operator stopped it on 2026-12-10. Small
+  surgical asks keep the rounds from looping.
 
 ## Facts that shape every prompt
 
@@ -162,6 +168,19 @@ is tracked (the TODO note or retirement record). Then:
 ## Lessons
 
 Newest first. Each one: date, what happened, cost, the rule it gave.
+
+- **2026-12-10, proxmox-lxc-remove revision (FEAT-LXCRMSKILL-01).**
+  - "Add a check, reply with the whole Checks section" hit a repetition
+    loop. The gateway discarded the response (`finish=error`, 38K tokens),
+    and a probe (31K) showed the file was unchanged.
+  - Resent with the exact bullet to insert and a reply of only
+    `sha256sum` plus `grep -A2`, the edit landed (67K tokens).
+  - The same day, a read-only "remove dopbase" plan round cost 457K.
+  - Rule: when a round loops, probe and don't resend it. Re-ask with
+    less for Hermes to generate: the exact text, and a reply that's a
+    hash and a grep, not a section.
+  - Rule: verify an edit by applying it to your own copy and comparing
+    hashes.
 
 - **2026-12-10, proxmox-lxc rewrite (rounds 14-14 check).** Claude wrote
   the skill file and sent it inside the prompt for Hermes to write
