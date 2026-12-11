@@ -125,7 +125,7 @@
 
 [color]
     branch = auto
-    diff = always
+    diff = auto
     status = auto
     ui = true
 
