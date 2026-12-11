@@ -1,6 +1,6 @@
 ---
 name: hermes
-description: Talk to Hermes, the operator's self-hosted agent, through its gateway API — send it a brief in short rounds, review each reply, probe its status after a timeout, and record what each round cost. Use whenever the work involves sending something to Hermes or asking it to act, for example "ask Hermes", "send it to Hermes", "have Hermes build/fix its skill", "brief Hermes", "what is Hermes doing", or writing a brief or review findings for Hermes. Not for editing the hermes Ansible role, which configures Hermes's host.
+description: Talk to Hermes, the operator's self-hosted agent, through its gateway API — send it a brief in short rounds, review each reply and probe its status after a timeout, keeping Claude's own token use low. Use whenever the work involves sending something to Hermes or asking it to act, for example "ask Hermes", "send it to Hermes", "have Hermes build/fix its skill", "brief Hermes", "what is Hermes doing", or writing a brief or review findings for Hermes. Not for editing the hermes Ansible role, which configures Hermes's host.
 ---
 
 # Hermes
@@ -22,21 +22,65 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
   Claude's session. A round that waits on one looks like a stall: tell the
   operator to check the dashboard.
 - **Hermes does the work on its own skills, and the repo PRs it can open.**
-  Claude asks, verifies the result, and sends revisions. Each revision is
-  surgical: one numbered fix per line, naming the section, the change and
-  the reason. Never draft a whole skill for Hermes to write verbatim; that
-  was the practice until the operator stopped it on 2026-12-10. Small
-  surgical asks keep the rounds from looping.
+  Claude frames the problem, verifies the result, and sends revisions.
+  Frame each problem: what is wrong, the evidence (path, section), the
+  limits, and what done looks like. Don't dictate the fix: no replacement
+  text, no exact edits. Hermes spends its free tokens working out the
+  solution (operator, 2026-12-11). Never draft a whole skill for Hermes to
+  write verbatim either (operator, 2026-12-10). One problem per numbered
+  line keeps the rounds from looping.
+- **Never edit Hermes's skills from outside**, over SSH or otherwise, even
+  text Hermes can't type: it is "a merge nightmare" (operator, 2026-12-11).
+  When Hermes hits a hard limit, build a helper in the hermes Ansible role
+  and give Hermes rules for using it. Read-only SSH checks are fine.
+- **No feature briefs.** For real work (a playbook, a CT, a PR) the
+  operator asks Hermes in plain words, and Hermes works out the path from
+  the repo's AGENTS.md and its own skills. Claude reviews the session and
+  the result afterwards, and fixes the guardrails (AGENTS.md, a README, a
+  skill) where Hermes could not work it out (operator, 2026-12-10). The
+  briefs and rounds below are for guardrail work, such as healing a skill.
 
 ## Facts that shape every prompt
 
 - **Context is 128K.** A long prompt makes Hermes compact repeatedly and spin
   for hours. Short prompts also come back sooner.
 - **Each request is a fresh session.** It remembers nothing from the last
-  round unless the request carries the history (`--continue`), and history
-  is billed again every round.
+  round unless the request carries the history (`--continue`), and the
+  history fills its context again every round.
 - **Hermes re-checks everything it is not told to skip.** That is where
-  most tokens go.
+  most of its time goes.
+- **Secret redaction rewrites what Hermes types** (upstream #16700;
+  `security.redact_secrets` is on, and fix PR #16849 is unmerged). An
+  assignment to a credential-like name (`GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_AUTH_METHOD`) or a token-like value reaches the tool, and the file, as
+  `***`. Hermes's own reads and diffs are masked too, so it can't see the
+  damage. In any prompt touching such text:
+  - Name the limit as a constraint. Hermes must not type those names or
+    values. An edit whose search text contains them is masked, matches
+    nothing, and loops.
+  - Put no literal names in the prompt's checks either. Hermes would copy
+    them into a command.
+  - Ask for evidence as `base64 -w0` and decode it locally.
+  - Never ask for chr() assembly: the operator rejected it (2026-12-11).
+    Have Hermes remove credential-shaped text from files, or describe it
+    in prose, rather than write it more cleverly.
+
+## Whose tokens count
+
+Hermes runs on a local model, so its tokens are free: don't report them to
+the operator, and don't shape a round to save them (operator, 2026-12-10).
+Claude's tokens cost money, so spend them on judgment, not on reading:
+
+- Ask for a reply that is cheap to check: a `diff -u` against a `/tmp`
+  snapshot Hermes takes before editing, a `grep -n` of the changed lines,
+  or a `git diff --stat`. Not a whole file, a section or commentary.
+- Watch a running round through `/api/sessions` (one line per session).
+  Never read the background output file or a session's transcript.
+- Read a past session from `~/.hermes/state.db` with a script run over SSH
+  that prints one short line per message, then pull only the rows that
+  matter. Never dump a session whole.
+- Don't spawn a subagent to run rounds unless the operator asks: it starts
+  cold and re-reads what the main session already knows.
 
 ## Step 1: Write the brief
 
@@ -48,23 +92,25 @@ TODO, never in a prompt.
 
 ## Step 2: Write the round's prompt
 
-About ten lines. A numbered list of specific actions, each naming the exact
-path, ending with the one check that proves it and what to reply with:
+About ten lines. Name the exact paths, then a numbered list of problems,
+each with its evidence. Then the goal and limits, the one check that proves
+it, and what to reply with:
 
 ```text
 <Round N of M: one-line goal>. Offline only: no push, no PR, no host contact.
-1. <action>, in <exact path>.
-2. <action>.
-3. Don't re-verify <files already reviewed>.
-4. Run <one check>.
-Reply with <the file in full | the changed lines | the check's output>. Nothing else.
+Files: <exact paths>. Copy each to /tmp/*.orig first.
+1. <problem>: <evidence, and why it matters>.
+2. <problem>: <evidence>.
+Goal: <what done looks like>. Limits: <what not to touch>. Don't re-verify <files already reviewed>.
+Run <one check>.
+Reply with <diff -u against the .orig | the changed lines (grep -n) | the check's output>. Nothing else.
 ```
 
-- Review findings are the same shape: one numbered fix per line, with the
-  path and what is wrong. No severity essays.
+- Review findings are the same shape: one numbered problem per line, with
+  the path and what is wrong, not the replacement text. No severity essays.
 - Ask for small test batches (two or three cases), never "fix until green"
   across many cases.
-- Ask for files and output, not commentary. The reply is evidence for the
+- Ask for hashes and output, not commentary. The reply is evidence for the
   review; prose is not.
 
 Save the prompt as a file in a fresh job directory under the scratchpad,
@@ -78,8 +124,7 @@ well (operator, 2026-12-09). For every round, status probes included:
 1. **Before sending**, print the prompt to the operator verbatim, in a
    `text` fence, under a line naming the round (`Round 2 of 4 → Hermes:`).
 2. **After the reply**, print Hermes's final message verbatim (`reply.txt`)
-   in a `text` fence, with the `--- usage:` total, before your own review
-   of it. On a timeout, say so and show the probe's reply instead. If the
+   in a `text` fence, before your own review of it. On a timeout, say so and show the probe's reply instead. If the
    reply is a whole file over about 150 lines, show its first and last 40
    lines and the `reply.txt` path.
 
@@ -101,9 +146,10 @@ exits. Pass `--timeout 1500` for a round that writes and runs tests
 (default 900 seconds). Start no other Hermes round while one is running.
 
 `hermes-send` writes `request.json`, `reply.json` and `reply.txt` in the job
-directory and prints the reply followed by a `--- usage:` line. Use
-`--continue` only when the round needs Hermes's last answer; a fresh prompt
-naming exact paths is usually cheaper. Run `hermes-send --help` for the full
+directory and prints the reply followed by a `--- usage:` line. Of that
+line only `finish=` matters: `error` or `length` means the round looped or
+was cut off. Use `--continue` only when the round needs Hermes's last
+answer; a fresh prompt naming exact paths is usually shorter. Run `hermes-send --help` for the full
 interface.
 
 | Exit | Meaning | Do |
@@ -119,8 +165,7 @@ https://hermes.oz.local:8642/health`.
 ### Status probe after a timeout
 
 A timeout does not stop Hermes; it usually keeps working. Resending starts a
-second session on the same files. Send this instead, in a new job directory
-(costs about 30K tokens):
+second session on the same files. Send this instead, in a new job directory:
 
 ```text
 Read-only status check. Change nothing, fix nothing, do not continue earlier work.
@@ -132,14 +177,15 @@ Reply with the raw output of 1 and 2. Nothing else.
 Don't ask Hermes whether the timed-out session is still running. The probe is
 a fresh session that can't see the others, and it answers "no" anyway (see
 Lessons, 2026-12-09 Vaultwarden round 1). Read the gateway's session list
-instead; it costs no tokens. The newest `api_server` session whose preview
+instead; it is one line per session. The newest `api_server` session whose preview
 starts with the round's first line is that round; while its `last_active` is
-recent and `ended_at` is empty, it is still working:
+recent and `ended_at` is empty, it is still working. An `api_call_count`
+that keeps climbing with no file written is the sign of a loop:
 
 ```sh
 curl -sS --max-time 15 -H @"$HOME/.config/hermes/api-header" \
   "https://hermes.oz.local:8642/api/sessions?limit=5" |
-  jq -r '.data[] | [.id, .last_active, .ended_at, .input_tokens, (.preview // "" | .[:40])] | @tsv'
+  jq -r '.data[] | [.id, .last_active, .ended_at, .api_call_count, (.preview // "" | .[:40])] | @tsv'
 ```
 
 Wait while it is working, then send only what the probe shows is left.
@@ -149,16 +195,16 @@ Wait while it is working, then send only what the probe shows is left.
 Hermes's report is a claim, not evidence. Check its files and output against
 the round's prompt and the repo's rules, and write findings in the Step 2
 shape for the next round. When the work is done, ask Hermes for
-`sha256sum` of the final files (a cheap round) and record them, so a later
+`sha256sum` of the final files and record them, so a later
 edit to its skill can be spotted.
 
-## Step 5: Record the cost and what was learned
+## Step 5: Record what was learned
 
-After every round, note its job, deliverable and `usage` total where the work
-is tracked (the TODO note or retirement record). Then:
+After every round, note its job and deliverable where the work is tracked
+(the TODO note or retirement record). Then:
 
 - If the round taught something new about working with Hermes (a failure
-  mode, a cost surprise, a prompt shape that worked), add a dated line to
+  mode, a loop, a prompt shape that worked), add a dated line to
   **Lessons** below with the evidence, in this skill's dotfiles source
   (`~/.claude/skills` links there). Update that repo's
   `.local/COMMIT-MSG.txt` too.
@@ -167,7 +213,53 @@ is tracked (the TODO note or retirement record). Then:
 
 ## Lessons
 
-Newest first. Each one: date, what happened, cost, the rule it gave.
+Newest first. Each one: date, what happened, the rule it gave. Token
+counts below are Hermes's, recorded before 2026-12-10: read them as signs
+of looping and time spent, not as cost.
+
+- **2026-12-11, proxmox-lxc backup pool (TASK-LXCPOOL-01).** Hermes wrote
+  PVE API and CLI forms into its skill without checking them. Round 1
+  used `GET /cluster/resources?type=lxc` (the `type` filter accepts only
+  `vm`, `storage`, `node` and `sdn`). Round 2 turned the deprecation note
+  "use `PUT /pools/?poolid=`" into `pvesh set /pools/?poolid=lxc`, which
+  pvesh resolves to the deprecated per-pool path with a pool named
+  `?poolid=lxc`. Claude caught both by reading the PVE source and
+  `pvesh usage` on a node, read-only. Rule: when a skill gains an API
+  call, a filter value or a CLI command, check each one against
+  `pvesh usage` or the source before relaying the review, and name that
+  evidence in the finding. Round 1 also timed out at 1500 s but kept
+  working and landed its edit: review the files, not the lost reply.
+
+- **2026-12-11, GitHub skill fixes brief (FIX-GHSKILL-01 and three
+  others).** Claude started pre-writing the replacement text and an
+  expected hash for each edit. The operator stopped it: frame the
+  problem, its limits and helpful context, and let Hermes work out the
+  solution with its own tokens. Rule: prompts name problems, evidence,
+  goal, limits and a check, never the fix. Verify with `diff -u` against
+  a snapshot Hermes takes before editing. This replaces the "exact text"
+  and "own copy" rules from 2026-12-10 below.
+  - Round 1 asked for a missing-wrapper fallback that "fits the stop
+    rule". Hermes added a self-repair step instead (rebuild the wrapper,
+    restart its backend). Round 1b fixed it once the goal said "leads to
+    the operator, with nothing for you to rebuild or reconfigure". Rule:
+    when the answer is "stop and tell the operator", put that in the goal.
+    Hermes reads a stop rule as permission to try one repair first.
+  - Round 3's diff showed `GH_AUTH_METHOD=***` with the line cut short.
+    A read-only round returning the files as `base64 -w0` showed the
+    redaction had written `***` into the files themselves, in 4 spots
+    (one a script's variable value). Any `<NAME_WITH_AUTH>=<value>` text
+    matches. Rule: when a reply shows `***`, have Hermes return the bytes
+    base64-encoded and decode them locally; its plain reads and diffs are
+    redacted too, so it can't see the damage itself.
+  - The trial of `hermes-redact-check` (session `api-9526ecc45ae13431`)
+    worked in part. A fresh session loaded the temporary skill unprompted,
+    snapshotted the file, surveyed it, edited by line number and verified
+    with `--against`. But it typed `***` as the new value itself, twice:
+    its reasoning planned `"none"`, and the stored call holds `***`, while
+    a printf of a "maskable" line survived intact. Rule: the masking you can
+    rely on is in what Hermes reads, and the model copies it. Guidance must
+    say "asterisks are a mask, never a value; write the literal value", and
+    every edit needs a mechanical verify step.
 
 - **2026-12-10, proxmox-lxc-remove revision (FEAT-LXCRMSKILL-01).**
   - "Add a check, reply with the whole Checks section" hit a repetition
@@ -176,11 +268,9 @@ Newest first. Each one: date, what happened, cost, the rule it gave.
   - Resent with the exact bullet to insert and a reply of only
     `sha256sum` plus `grep -A2`, the edit landed (67K tokens).
   - The same day, a read-only "remove dopbase" plan round cost 457K.
-  - Rule: when a round loops, probe and don't resend it. Re-ask with
-    less for Hermes to generate: the exact text, and a reply that's a
-    hash and a grep, not a section.
-  - Rule: verify an edit by applying it to your own copy and comparing
-    hashes.
+  - Rule: when a round loops, probe and don't resend it. Re-ask with a
+    smaller reply: a hash and a grep or diff, not a section. (Sending the
+    exact text was superseded on 2026-12-11.)
 
 - **2026-12-10, proxmox-lxc rewrite (rounds 14-14 check).** Claude wrote
   the skill file and sent it inside the prompt for Hermes to write
@@ -197,10 +287,9 @@ Newest first. Each one: date, what happened, cost, the rule it gave.
   (a doc fix, a README section, 5 tests) cost 1.07M over 17 calls, after a
   restart had cleared the "hermes" masking. `GET /api/sessions` shows
   `cache_read_tokens` 0 for every session: Hermes's model calls get no
-  prompt caching, so every API call re-bills the whole context. Rule: a
-  round's price is its call count times its context. Read
-  `api_call_count` and `tool_call_count` from `/api/sessions` after each
-  round (no tokens) and record them beside the usage. Restarting the
+  prompt caching, so every API call re-reads the whole context. Rule: a
+  climbing `api_call_count` in `/api/sessions` is how a loop shows.
+  Restarting the
   gateway (an `.env` change through the hermes role) clears the
   in-memory redaction list.
 - **2026-12-10, Vaultwarden CT build (round 4).** The same kind of round
@@ -248,18 +337,18 @@ Newest first. Each one: date, what happened, cost, the rule it gave.
 
 - **2026-12-09, proxmox-lxc skill (FEAT-LXCSKILL-01).** A two-line edit
   to Hermes's own skill, with "change nothing else, don't re-verify",
-  still cost 118K (117K prompt, under 1K completion): the per-round
-  context load, not the work, sets the price. Rule: batch small fixes to
-  a skill into one round; never send a one-liner alone.
+  still cost 118K (117K prompt, under 1K completion). Rule: batch small
+  fixes to a skill into one round, since each round costs Claude a prompt
+  and a review.
 - **2026-12-09, same work.** The brief named `keys/ansible.pub`, which is
   gitignored, so Hermes had no copy and offered a different key it found
   in the repo. Rule: check that every path a brief names exists where
   Hermes looks (in git, for a clone) before sending, and have skills say
   "stop if missing, never substitute".
 - **2026-12-09, same work.** Hermes's full-file reply was byte-identical
-  to the file on disk, so it served as the snapshot for the next fix
-  round's diff and saved a ~30K `cat` round. Rule: ask for the file in
-  full in the round that writes it, and diff the next round against that.
+  to the file on disk. Rule (revised 2026-12-10, since a whole file costs
+  Claude tokens to read): snapshot the file over SSH before the round,
+  apply the same edits to a local copy, and ask only for `sha256sum`.
 - **2026-12-09, Dopbase install plan (TEST-DOPBASE-01).** A plan-only round
   over three small script files cost 118K (107K prompt, 11K completion).
   Of its six "problems found", one was a false positive: it said an unset
@@ -269,11 +358,6 @@ Newest first. Each one: date, what happened, cost, the rule it gave.
   find faults in code that calls an engine or library, name where that
   code lives, or have it mark each claim it did not check against the
   source; check every finding before relaying it.
-- **2026-12-09, hermes-send live check.** A one-line prompt with no tools
-  ("reply OK") cost 14.8K tokens (14,754 prompt, 43 completion): Hermes's
-  fixed cost per round, before any work. Rule: every round costs at least
-  ~15K, so merge trivial asks into a real round instead of sending them
-  alone.
 - **2026-12-08, ansible-repo skill (FEAT-ANSSKILL-01).** One prompt asked
   for fixes plus a 6-case test plus "fix until green": it ran past a
   25-minute curl timeout, the fixes landed, and the test came back cut
@@ -286,8 +370,6 @@ Newest first. Each one: date, what happened, cost, the rule it gave.
 - **2026-12-08, same work.** A read-only status probe cost about 30K and
   showed the timed-out round's fixes had landed. Rule: after a timeout,
   probe; don't resend.
-- **2026-12-08, same work.** Round costs for scale: a `SKILL.md` round 78K,
-  a script round 127K, a checksum round 30K.
 - **2026-12-08, github-pr skill.** After a long brief and a long first
   review, the operator said prompts must be shorter and more specific.
   Rule: about ten numbered lines, reasoning kept out of the prompt.
