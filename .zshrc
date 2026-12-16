@@ -235,7 +235,13 @@ export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 
 
-export SDKROOT="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)"
+# Point at the unversioned MacOSX.sdk symlink, not the versioned path xcrun
+# returns: a macOS update deletes the old MacOSX<ver>.sdk, which broke `make`
+# and clang in every shell opened before the update. Skip if xcrun fails, so
+# SDKROOT is never set to a bogus "/MacOSX.sdk".
+_sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)"
+[[ -n "$_sdk" ]] && export SDKROOT="${_sdk:h}/MacOSX.sdk"
+unset _sdk
 
 if command -v brew >/dev/null 2>&1; then
   # Load azure completions
