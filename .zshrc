@@ -274,7 +274,15 @@ _load_ca_bundle() {
     # Start from the public CA roots (Homebrew's ca-certificates) so tools that
     # honor SSL_CERT_FILE still trust public HTTPS endpoints, then append the
     # local/corporate roots from ~/.certs so internal endpoints also verify.
-    { [[ -f "$system_roots" ]] && cat "$system_roots"; cat "$cert_dir"/*.pem(N) 2>/dev/null; } > "$bundle"
+    # Drop repeats: Homebrew's ca-certificates also imports the roots the
+    # macOS System keychain trusts, so a local root in both lands twice, and
+    # LibreSSL curl (/usr/bin/curl) then fails every TLS connection with
+    # "cert already in hash table". Keyed on the base64 body alone, so line
+    # endings or wrapping can't hide a repeat.
+    { [[ -f "$system_roots" ]] && cat "$system_roots"; cat "$cert_dir"/*.pem(N) 2>/dev/null; } |
+        awk '/-----BEGIN CERTIFICATE-----/ { pem = ""; key = ""; inside = 1 }
+             inside { pem = pem $0 "\n"; line = $0; gsub(/[ \t\r]/, "", line); key = key line }
+             /-----END CERTIFICATE-----/ { inside = 0; if (!seen[key]++) printf "%s", pem }' > "$bundle"
     [[ -s "$bundle" ]] && export CURL_CA_BUNDLE="$bundle" SSL_CERT_FILE="$bundle"
 }
 _load_ca_bundle
