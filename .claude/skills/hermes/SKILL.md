@@ -220,6 +220,47 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-16, gh-pr set-body (FEAT-PRBODY-01).**
+  - Round 3 had to delete a skill line holding a credential-shaped
+    assignment. The prompt named the limit without quoting the line:
+    "redaction masks it in your reads and in any edit's search text, so
+    remove it by line number, not by matching its text". The line went
+    cleanly, with no `***` left on disk. Hermes's own diff showed the
+    deleted line masked; only Claude's SSH snapshot showed the real bytes.
+    Rule: to remove credential-shaped text, ask for removal by line number.
+  - Round 3's first pass kept "report the body update as pending" as an
+    unconditional step for unattended sessions, which would have stopped
+    them from ever running the new command. Rule: when a skill change adds
+    the path for a case that used to end in "report as pending", check
+    that the old fallback now reads as conditional.
+  - Every sync run carried a `github-access` lessons edit nobody asked for
+    (`8c926d3`, `8e91984`): Hermes records what a session taught it after
+    the session. Rule: diff every group in a sync's output, not only the
+    one the round named.
+
+- **2026-12-16, subagent-run rounds and syncs (FIX-TESTENV-01,
+  FIX-PGSTATHID-01).**
+  - A prompt line "offline only: no push, no PR, no GitHub contact" made
+    Hermes skip its end-of-task sync, so the finished suite stayed
+    unpublished (dry-run showed one pending file). Rule: keep that line out
+    of rounds whose result should be published, and don't mention syncing.
+    If a dry-run still lists pending files after the last round, send the
+    short sync round (usage line, "only that, no other flag", one run,
+    Conventional Commit message); it worked twice.
+  - In a four-round task the sync fired after round 3 and carried "round 3"
+    in its commit subject, and its subject ran past 72 characters. Rule: put
+    "keep round numbers out of it" in the sync round's prompt; after a
+    multi-round task, expect a sync after any round and check each commit's
+    files.
+  - Hermes's own "mutation probe" claim (round 1 of FIX-TESTENV-01) changed
+    the suite's own literal list, which proves nothing about derivation. Rule:
+    rerun a guard test's mutation on a copy yourself, mutating the code under
+    test, before accepting "verified by mutation".
+  - A report's "hidden" count was wrong for weeks because nobody read the
+    raw rows. One read-only probe (a raw listing, one line per backend)
+    settled what an audit of the grant could not. Rule: when a status
+    claim looks suspicious, ask for the raw rows, not a summary.
+
 - **2026-12-15, postgres round 1 and a CT reboot (FEAT-PGSKILL-01).**
   - Round 1 timed out at 1500 s and kept working until a gateway restart at
     18:55 EST killed it, with no reply. Its session still showed in
