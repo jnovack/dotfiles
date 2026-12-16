@@ -27,8 +27,8 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
   limits, and what done looks like. Don't dictate the fix: no replacement
   text, no exact edits. Hermes spends its free tokens working out the
   solution (operator, 2026-12-11). Never draft a whole skill for Hermes to
-  write verbatim either (operator, 2026-12-10). One problem per numbered
-  line keeps the rounds from looping.
+  write verbatim either (operator, 2026-12-10). One problem per round
+  keeps the rounds from looping (Step 2).
 - **Never edit Hermes's skills from outside**, over SSH or otherwise, even
   text Hermes can't type: it is "a merge nightmare" (operator, 2026-12-11).
   When Hermes hits a hard limit, build a helper in the hermes Ansible role
@@ -92,15 +92,18 @@ TODO, never in a prompt.
 
 ## Step 2: Write the round's prompt
 
-About ten lines. Name the exact paths, then a numbered list of problems,
-each with its evidence. Then the goal and limits, the one check that proves
-it, and what to reply with:
+About ten lines at most, and one problem per round. Every extra problem,
+file, goal clause or check adds reads that each later model call re-reads,
+and gives Hermes more to re-verify: that is how rounds cycle (operator,
+2026-12-11). Split a fix list into a round per problem. Two problems share
+a round only when they sit in the same few lines of one file. Name the
+exact path, then the problem with its evidence, then the goal and limits,
+the one check that proves it, and what to reply with:
 
 ```text
 <Round N of M: one-line goal>. Offline only: no push, no PR, no host contact.
-Files: <exact paths>. Copy each to /tmp/*.orig first.
-1. <problem>: <evidence, and why it matters>.
-2. <problem>: <evidence>.
+File: <exact path>. Copy it to /tmp/<name>.orig first.
+Problem: <what is wrong>: <evidence, and why it matters>.
 Goal: <what done looks like>. Limits: <what not to touch>. Don't re-verify <files already reviewed>.
 Run <one check>.
 Reply with <diff -u against the .orig | the changed lines (grep -n) | the check's output>. Nothing else.
@@ -217,6 +220,121 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-15, postgres round 1 and a CT reboot (FEAT-PGSKILL-01).**
+  - Round 1 timed out at 1500 s and kept working until a gateway restart at
+    18:55 EST killed it, with no reply. Its session still showed in
+    `/api/sessions` with `ended_at` empty and a frozen `last_active`.
+  - Then the CT rebooted. Caddy lost a boot race for its LAN bind (fixed in
+    the caddy role as FIX-CADDYBOOT-01), and port 8642 refused connections.
+    That looked like "Hermes not answering". An idle watch built on
+    `until curl ...` looped on the refused connection instead of failing.
+  - Rule: before judging a round idle or dead, compare its `last_active`
+    with the gateway's start time (`systemctl --user show hermes-gateway -p
+    ActiveEnterTimestamp` over SSH). A round whose last activity comes
+    before the restart is dead: review its files, don't wait for it. Make
+    any watch loop exit on a curl failure.
+  - Rule: a deploy that touches Hermes restarts the gateway. After a
+    reported deploy, check over SSH that the files changed (hash or mtime),
+    not only that /health answers. On 12-15 a "deployed" run left both the
+    new caddy drop-in and the new redact-check off the host.
+  - Round 3a, split at an operator confirmation, said "this round stops at
+    the confirmation". Hermes built that stop into the skill: the remove
+    script always exited 2, had no path for after a yes, and printed "round
+    3a" in its output. Rule: in a split round, say where the round's
+    *check* stops ("run it up to its confirmation"), and say that the
+    skill's behavior covers the whole task. Keep round numbers out of
+    anything the skill keeps.
+  - Round 4 hit a permission it couldn't explain: `pg_monitor` was granted
+    but other sessions stayed hidden. Hermes researched it and probed for
+    24 calls until the model fell into a reasoning loop, and the gateway
+    cut the stream ("runaway repetition"). Claude settled it with one
+    three-query probe: the grant had inherit_option=false. Rule: when a
+    round stalls on an unexplained external condition, diagnose it with a
+    small read-only probe yourself. Then put the cause in the next prompt as
+    "Known, don't investigate", with what Hermes must not do about it (here,
+    SET ROLE).
+  - Every round of FEAT-PGSKILL-01 that ended its turn added notes to
+    SKILL.md, and two of them were wrong. A cut-off round's guidance said
+    "never use the password variable, write a .pgpass" (contradicting the
+    working scripts and the never-in-files limit), and 4b claimed an
+    earlier round had left `***` on disk. Rule: after every round, diff
+    SKILL.md against a snapshot you took yourself, and read its
+    pitfall/lesson bullets against the scripts.
+
+- **2026-12-14, prompted sync rule (TEST-GHPRISO-01,
+  REFACTOR-ALLOWLIST-01).** Hermes's memory now says a task that changed
+  skills ends by running `skills_github_sync.py`. A one-round task synced
+  without being asked (`8b0f0e9e`). In a two-round task, round 1 ("Round 1
+  of 2") never ran the sync. Round 2 synced both rounds' changes at once,
+  one Conventional commit per group (`f33b3b1b`, `1c497690`). Rule: don't
+  put the sync in a round's prompt. After a multi-round task, look for the
+  commits only once its last round is done. A round with no commit is not
+  a failure.
+- **2026-12-14, scoped skills syncs (`skills_github_sync.py`).** A sync
+  round said "run it with --dry-run" and gated the real run on a dry-run
+  list and a `hermes-redact-check`. Hermes probed the script with `--help`
+  first. The script checks only for `--dry-run` and ignores other flags, so
+  the probe was a real sync: it published commit `56e594d` with the default
+  message, ahead of the gate. The content happened to be right, and Hermes
+  reported the slip instead of trying to fix it. Rule: for a script with
+  side effects, give its full usage line in the prompt and say "run it with
+  no other flags, not even --help". Treat any gate that runs after Hermes's
+  first call of such a script as advisory, and verify the published result
+  yourself.
+- **2026-12-14, PVE fix rounds 1-6.** Asked to make "one place own" a rule,
+  round 1 fixed the value but left two owners (one bullet claimed the rule
+  while naming another skill as authoritative) and kept restating it. A
+  one-problem follow-up (1b) settled it. Rule: when the goal is a single
+  owner, name the owner in the goal. Round 3 timed out at 1500 s and
+  finished on its own: review the files once `/api/sessions` shows it idle.
+
+- **2026-12-12, memory rounds and FEAT-APISKILL-01.**
+  - A memory round timed out while Hermes's memory was full (2,169 of
+    2,200 characters, `memory.memory_char_limit`). Claude sent the next
+    round while the session list still showed the old one active. That
+    session kept going and wrote memory alongside the new round. To make
+    room it moved the notification standard to fact_store and shortened the
+    Skills-first rule. Claude called that damage and had it restored. The
+    operator agreed with Hermes's reasons, so a revert round followed.
+    - Rule: after a timeout, wait until `/api/sessions` shows the round
+      idle before sending anything.
+    - Rule: report an unasked change together with Hermes's reasons, and
+      let the operator choose.
+  - `ssh hermes@hermes.oz.local` works (root does not). A read-only check
+    of files, memory or config over SSH costs one command, not a round, and
+    Claude's reads aren't masked.
+  - Before trimming skills to a shared skill, sweep every file of each
+    skill, references included. Round 3a named only two of proxmox-cluster's
+    files and missed a third.
+
+- **2026-12-12, LXC replication (FEAT-LXCREPL-01 rounds 3, 3b).** The
+  session (`api-14e213dae7a00c80`) can be read one line per message from
+  the gateway's `GET /api/sessions/<id>/messages`, with no SSH. It showed
+  two things. First, finding how to call the PVE API took 65 of 93 tool
+  calls, about half of each round's working time. A skill reference pointed
+  to the old credential location and to execute_code, which the unattended
+  api_server platform blocks. Round 3 found the credentials but didn't
+  record where, so round 3b searched again. Second, after a 403 Hermes
+  wrote "the token lacks VM.Replicate" into two skills as a fact, and the
+  operator's grant made that false the same day. Rule: after any round
+  that fails on an external condition, check what it wrote into its skills
+  and have the next round correct it. When a round spends its start
+  finding how to reach a system, fix the access path (a role helper or
+  the skill reference) before the next live round.
+
+- **2026-12-12, FIX-GHSKILL-01 rounds 5b-8h.** With one problem per
+  round, 25 rounds each took 4-26 model calls, most under 20 minutes,
+  against 37-62 minutes for the packed rounds before. Most reviews found
+  a new gap; each became its own small round instead of a rework.
+  Round 6b was Claude's false finding: `sed -n '52,58p;132,148p' | cat -n`
+  numbered the two ranges as one run, so line 58 seemed to end
+  mid-sentence. Hermes checked the file and changed nothing, which was
+  right. Rule: number ranges by file line (`grep -n`, or `sed -n` with
+  `=`, or one range per call) before reporting a cut-off. Also: check
+  every gh form against the CLI's own help or source before relaying it
+  (gh 2.46's help showed `repo create --source/--push` and `pr create`
+  without `--head` run git).
+
 - **2026-12-11, proxmox-lxc backup pool (TASK-LXCPOOL-01).** Hermes wrote
   PVE API and CLI forms into its skill without checking them. Round 1
   used `GET /cluster/resources?type=lxc` (the `type` filter accepts only
@@ -260,6 +378,42 @@ of looping and time spent, not as cost.
     rely on is in what Hermes reads, and the model copies it. Guidance must
     say "asterisks are a mask, never a value; write the literal value", and
     every edit needs a mechanical verify step.
+  - Trial 3 (session `api-520d2e187e09ae39`, under that wording) typed no
+    `***` and wrote the right values. But `--against` flagged the two lines
+    it wrote (exit 1), and it did not stop. It read the checker's source,
+    called the findings "name-based heuristics, not damage" and reported
+    success. Those lines still read as `***` to Hermes, so the next edit can
+    repeat the damage. Rule: Hermes overrides a guardrail's stop rule when it
+    can read the guardrail and the task seems to require otherwise. Make
+    every exit-1 path say what to do when the fix conflicts with the task,
+    and treat "verified" in a reply as a claim: rerun the check yourself.
+    Then the background review (`agent/background_review.py`, run after a
+    long session) wrote that exception into the trial skill as a rule.
+    Rule: a skill a session loads can be rewritten by the review after
+    it; hash it after every round, and keep guardrail rules in a helper's
+    `--rules`, not in a skill.
+  - Trial 4 (session `api-caf2a78d54ea3a6c`, after the checker said a
+    finding is never yours to dismiss) did not dismiss: its reasoning
+    reached "out of scope, stop and report" early. It then spent 2.5
+    hours and 26 API calls on masking experiments (printf, heredoc and
+    Python probes), and left the copy failing `bash -n`. The prompt said
+    "if you can't make progress within 10 minutes, stop and report"; it
+    ignored that too. The operator shut the gateway down. Live input
+    masking of `GH_AUTH_METHOD="app"` is inconsistent: trial 3's write
+    survived, trial 4's same text did not. Rule: never set Hermes a
+    repair that redaction may make impossible. Neither a stop rule nor
+    a time cap in the prompt ends its search for a way round. Remove
+    the credential-shaped name instead (a rename).
+  - FIX-GHSKILL-01 round 3b (session `api-9c4bad9bcf34ef23`) did the
+    rename, and the files came out clean. But both writes of
+    `GH_PREFLIGHT=app` came back as `***`, although a standalone
+    `agent.redact` probe passed that text unmasked. Hermes ignored the
+    prompt's "masked twice, stop" and wrote the value with chr()
+    assembly, which the operator had ruled out. Rule: an `agent.redact`
+    probe doesn't predict live masking, and an unquoted `NAME=value`
+    may be masked whatever the name. Put "no chr() or other encoding"
+    in every prompt that writes such text, and review the session's
+    calls, not just the files.
 
 - **2026-12-10, proxmox-lxc-remove revision (FEAT-LXCRMSKILL-01).**
   - "Add a check, reply with the whole Checks section" hit a repetition
