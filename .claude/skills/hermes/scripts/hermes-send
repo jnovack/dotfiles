@@ -6,11 +6,16 @@
 #   JOB          directory for this round's files; created if missing. It
 #                must not already hold reply.json: one round per directory,
 #                so a resend never overwrites the reply it is retrying.
-#   PROMPT_FILE  the user message, as plain text.
+#   PROMPT_FILE  the user message, as plain text. The gateway keys the
+#                session on a hash of this text (no system prompt is
+#                sent), so a byte-identical prompt reuses the old session
+#                and the system prompt stored with it: change one byte,
+#                such as a trailing newline, to get a fresh session.
 #   --continue   carry PREV_JOB's messages and reply as history. Each
-#                request is a fresh Hermes session, so history is the only
-#                memory a round has; leave it out when a fresh prompt with
-#                exact paths will do, since history is billed every round.
+#                request with a new first message is a fresh Hermes
+#                session, so history is the only memory a round has;
+#                leave it out when a fresh prompt with exact paths will
+#                do, since history is billed every round.
 #   --timeout    curl --max-time in seconds (default 900).
 #
 # Writes JOB/request.json, JOB/reply.json and JOB/reply.txt (the content,

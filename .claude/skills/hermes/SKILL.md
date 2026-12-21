@@ -44,9 +44,14 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
 
 - **Context is 128K.** A long prompt makes Hermes compact repeatedly and spin
   for hours. Short prompts also come back sooner.
-- **Each request is a fresh session.** It remembers nothing from the last
-  round unless the request carries the history (`--continue`), and the
-  history fills its context again every round.
+- **Each request with a new first message is a fresh session.** It
+  remembers nothing from the last round unless the request carries the
+  history (`--continue`), and the history fills its context again every
+  round. The gateway keys the session on a hash of the client's system
+  prompt plus the first user message, so resending a prompt byte for byte
+  reuses its old session, including the system prompt stored when that
+  session began. To repeat a prompt as a new run, change one byte (an
+  extra trailing newline does it).
 - **Hermes re-checks everything it is not told to skip.** That is where
   most of its time goes.
 - **Secret redaction rewrites what Hermes types** (upstream #16700;
@@ -219,6 +224,27 @@ After every round, note its job and deliverable where the work is tracked
 Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
+
+- **2026-12-20, SOUL.md A/B replays (TASK-SOULEVAL-01).**
+  - The new-SOUL run of a case reused the control's exact prompt and
+    landed in the control's session (`api-8228f6779411ec9a`, api calls
+    55 to 83). `_derive_chat_session_id` in the gateway's `api_server.py`
+    hashes the client's system prompt plus the first user message, and
+    hermes-send sends no system prompt. The reused session kept the
+    system prompt stored at its start, so the "new SOUL" run ran under
+    the old one. Rule: never resend a prompt byte for byte when you want
+    a fresh run; change one byte (a trailing newline). After sending,
+    check that `/api/sessions` shows a new id.
+  - The replays copied the finished answer from the live skill and from
+    old `/tmp` round directories: "leave your skill's own files alone"
+    stops edits, not reads. Rule: a replay of finished work needs those
+    sources out of reach, or both arms share the leak.
+  - A 284-line reply's diff was retyped by the model, not pasted, and
+    showed a missing `]` the file did not have. Rule: review the file,
+    never a reply's diff.
+  - Wall time on gardevoir is mostly generation (28 of 29 minutes in one
+    run), so it tracks tokens on an idle box; when the box is shared,
+    compare tokens (Prometheus lmstudio-exporter), not minutes.
 
 - **2026-12-16, gh-pr set-body (FEAT-PRBODY-01).**
   - Round 3 had to delete a skill line holding a credential-shaped
