@@ -130,7 +130,9 @@ unattended: <yes | no — reason>
 ---
 <!-- Status lives in .local/TODO.md only — never here. -->
 <!-- /todo-next adds `baseline: <sha>` to the frontmatter when it dispatches;
-     /todo-checkpoint reads it to find this item's change set. Do not set it here. -->
+     /todo-checkpoint reads it to find this item's change set. Do not set it here.
+     The run also adds `implemented_by: <model ID>`, the model that did the work;
+     `model:` above is only the recommendation. -->
 
 ## Overview
 
@@ -187,8 +189,8 @@ produces. `/todo-next` dispatches this file verbatim, so an error here is an
 error the implementing agent inherits as instruction.
 
 Spawn **one `general-purpose` subagent on `model: sonnet`, in the foreground**,
-report-only. Give it the plan file, the spec file, and the repo root, with five
-jobs:
+report-only. This pass is never skipped or replaced by the planner's own testing.
+Give it the plan file, the spec file, and the repo root, with these jobs:
 
 1. **Resolve every anchor.** For each file path, symbol, signature, and line
    number cited in the Steps: does it exist, and does it say what the step
@@ -216,6 +218,14 @@ jobs:
    `## Commands` line that depends on a variable or `cd` from an earlier line, and
    every step that needs a human, a live or external service, or credentials while
    the frontmatter says `unattended: yes`.
+
+6. **Review any code the plan supplies.** A patch, or a code block the implementer
+   is told to copy, is an implementation: review it as one, against the Acceptance
+   Criteria and Constraints. Check that each guard test fails when the behavior it
+   names is reverted, that comments and docs claim only what is true, and that no
+   existing reason was dropped. The implementer will apply it without judging it.
+   (Seen 2026-12-23: the planner tested its own patch and skipped this pass, and
+   the checkpoint found six defects, five of them entirely the patch's.)
 
 Tell it that an empty report is an acceptable outcome, that it must not edit any
 file, and that it must not propose a different approach — the approach was

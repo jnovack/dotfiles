@@ -225,6 +225,106 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-23, synology-mcp refusal tests (TASK-CHANGECHECK-01).**
+  - The prompt said to find the project under `/volume1/docker/s3` and
+    build it, expecting a refusal. The project had moved to
+    `/volume1/containers/s3`, where builds are allowed. Hermes noticed,
+    built the live project anyway, and reported the mismatch afterwards.
+    Rule: when a step acts on something looked up, write the stop into
+    that step: "if the path is not under X, stop and report".
+  - After three errors in a row from one MCP server, Hermes's client
+    pauses that server for about a minute, across sessions. The fourth
+    refusal test never reached the server, and the next round's first
+    call failed. Rule: at most two expected refusals per round, last.
+
+- **2026-12-23, gh-pr guard and test rounds (FEAT-PRGUARD-02,
+  TEST-PRGUARD-01, FIX-SYNCSUBJ-01).**
+  - The guard round named three tests (body file, commit body,
+    set-body) but four guard calls, the title included. All tests
+    passed; disabling the title call left the suite green, so it shipped
+    untested until a follow-up round. Rule: when a round adds a guard,
+    the goal names one test per guard call, and you disable each call on
+    a local copy (`sed` on one line, run the suite) before accepting it.
+  - The history round asked for a test of the merge-base refusal. With
+    no common history an earlier read (the three-dot file listing)
+    refuses first, so that refusal is unreachable through `push`. Hermes
+    asserted the guard that fires and said why in a comment. Rule: a test
+    that passes when its named code is disabled may be testing an
+    earlier guard; read its assertion before calling it vacuous.
+  - Three syncs after the "--msg per group" rule landed in both the
+    skill and MEMORY.md still used the default subject. In one session
+    Hermes quoted the rule, then ran the sync without --msg. Rule: a
+    third copy of a rule Hermes already quotes won't change its
+    behavior; only a mechanical check would (the operator declined one).
+
+- **2026-12-23, vaultwarden pinned-bw round (FEAT-VWHERMES-01).** Two
+  other sessions were running on Hermes's one model, so every call
+  queued. The round (14 calls) and then a 3-call status probe both ran
+  past their HTTP timeouts. The edits had landed by the 6-minute mark,
+  and the probe's answer was in the session but never reached
+  hermes-send.
+  - Rule: before sending, check `/api/sessions` for other active
+    sessions. If any are running, expect a timeout and pass a longer
+    `--timeout`.
+  - Rule: after a timeout, once the session goes idle, read its last
+    message from `GET /api/sessions/<id>/messages`, one line per
+    message. That recovers the lost reply; don't send another probe.
+    For a write round, diff the files over SSH against Hermes's own
+    `.orig` copies.
+  - Another Claude session sent its own round on the same skill
+    (`4b24398`), and its goal text added the bare `bw --version` hint
+    that the checkpoint review then flagged. Rule: before sending,
+    check `/api/sessions` previews for another session on the same
+    file, and read its prompt from the messages endpoint. Then build on
+    its result, not on a stale snapshot.
+  - The checkpoint fix rounds wrote example commands that broke the
+    rule they were adding. Round B's confirm step was a bare
+    `get item`, which prints every secret. Round C piped
+    `create`/`edit item` output unfiltered, used an unset `$TMPDIR`,
+    and filtered with a `jq` expression that fails on items with no
+    custom fields. Rule: check every command a round writes against
+    the rule it adds and the host it runs on. For example, check
+    whether `TMPDIR` is set in the gateway's environment.
+
+- **2026-12-23, token-permission corrections (FIX-PVETOKEN-01).** Two
+  checkpoints failed on evidence Claude had put in the prompt, not on
+  Hermes's work. Hermes wrote exactly what it was given both times.
+  - Claude grepped a `permissions => { check => ... }` hit near the
+    snapshot endpoints and sent it as the list privilege. That check
+    belongs to `get_snapshot_config`; `snapshot_list` checks VM.Audit
+    only.
+  - Claude also sent create's `check` line but not the endpoint's
+    `description` and body checks. Those add Datastore.AllocateSpace,
+    SDN.Use, VM.Config.* per parameter, and VM.PowerMgmt on start.
+  - Rule: before relaying a privilege, tie each check to its endpoint by
+    `name =>` and `path =>`. Read the whole `permissions` block, its
+    `description`, and the code's extra checks
+    (`check_vm_modify_config_perm`, `check_vm_perm`).
+  - Rule: a "this text was meant as an addition" fix needs the full list
+    in the goal. Round A replaced one privilege it should have kept.
+
+- **2026-12-22, proxmox-vm-snapshot/-rollback build (TASK-VMSNAP-01).**
+  The first send came back in 18 seconds as "Operation interrupted:
+  waiting for model response", `finish=cancelled`, 0 tokens, and its
+  session showed 0 API calls. The gateway had not restarted. The cause
+  was the wrong model loaded in LM Studio (Glimmer, not Qwen4). Rule: on
+  that signature, ask the operator which model is loaded. Don't probe
+  Hermes, since nothing ran. Resend with one byte changed once they fix
+  it.
+  - The rename round's reply ended with a "File-mutation verifier: 1
+    file edit(s) FAILED" warning and raw tool-call markup. The files on
+    disk were complete and correct: the failed call was a stray one made
+    after the work was done. Rule: on that warning, diff the files
+    against your own snapshot before you send anything. Don't redo the
+    round on the warning alone.
+  - Both skills said the token's PVEVMAdmin role covers VM.Snapshot,
+    "verified via pveum role list". Claude checked that the role holds
+    the privilege, but not that the token holds the role. The first real
+    snapshot then got a 403: `api@pam!hermes` held Hermes, Terraform and
+    PVEAuditor, and no PVEVMAdmin. Rule: check a permission claim with
+    `pveum user token permissions <user> <token> --path <path>`, not with
+    the role's contents.
+
 - **2026-12-20, SOUL.md A/B replays (TASK-SOULEVAL-01).**
   - The new-SOUL run of a case reused the control's exact prompt and
     landed in the control's session (`api-8228f6779411ec9a`, api calls

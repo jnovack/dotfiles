@@ -82,6 +82,9 @@ Preserve row data and explicit operator ordering; do not reset existing prioriti
 
 Read available dependency context and apply the shared priority/order policy.
 Use P2 if urgency is unknown; capture unresolved prerequisites in Ordering notes.
+Notes state the item's current state only; see
+[Live work only](../docs/README.todo-commands.md#live-work-only). If the work
+belongs to another repo, add it to that repo's tracker instead.
 
 Assess `Type` from the description using the closed set in
 [Type](../docs/README.todo-commands.md#type): `bug`, `feat`, `refactor`,

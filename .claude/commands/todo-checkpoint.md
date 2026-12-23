@@ -58,6 +58,12 @@ green test run means the last thing that touched the code was never tested.
 writes it after reviewing and adjudicating the implementation, so the bulk of the defects
 are normally already gone by the time you get here.
 
+**Read `implemented_by:` first.** Unless every model ID it lists starts with `claude-`,
+ignore `reviewed:` and run the full review below. A missing field or `unknown` counts as
+not Claude, and so does an operator's statement that another model did the work: correct
+the field to match. That session's reviewer ran on the same models as its implementer,
+so its marker is not independent evidence. For a Claude implementer:
+
 - **`reviewed:` holds a SHA** — review only what changed since it: a successful
   `git diff <reviewed>`, plus **every untracked file the item created, whether or not it
   changed since the review**. The SHA is a `git stash create` snapshot, which excludes
@@ -386,8 +392,12 @@ past, and the operator does not revisit completed items.
    that is already in `.local/completed/`.
 
 5. Reassess Priority/Order and blockers across the remaining queue using
-   the shared policy. Resolve retired dependency notes from verified evidence
-   for raw/spec'd items too, without promoting their statuses. Drop the
+   the shared policy. Move the retired item's own ordering notes to
+   `.local/completed/<id>.retired.md` and leave none behind
+   ([Live work only](../docs/README.todo-commands.md#live-work-only)).
+   Rewrite other items' notes that named it to their current state, from
+   verified evidence, for raw/spec'd items too, without promoting their
+   statuses. Drop the
    retired ID from every row's `Prerequisite` cell (`—` when it empties). Renumber rows,
    then recompute the next eligible ready item before fixing ahead (step 6).
 
@@ -486,7 +496,8 @@ after the run costs a failed checkpoint.
    report tells the operator to re-read it and run `/todo-ready <id>`. If the spec's
    approach no longer works at all, set it to `spec'd` and send it back to
    `/todo-spec`.
-5. **Do not execute any target.** Leave `baseline:` and `reviewed:` unset and change no
+5. **Do not execute any target.** Leave `baseline:`, `implemented_by:` and `reviewed:`
+   unset and change no
    source, test, doc or config file on its behalf. Do not pull target work into the
    item just retired.
 
@@ -496,6 +507,7 @@ after the run costs a failed checkpoint.
 ═══════════════════════════════════════
  Checkpoint — <id> — <summary>
 ═══════════════════════════════════════
+ Implemented by   <implemented_by: value, or "not recorded">
  Code review      PASS / WARN / N/A — [N findings: A applied, D dismissed, O tracked as new TODOs]
  Tests            PASS / FAIL / WARN — [note, including any "not run: <reason>"]
  Acceptance       PASS / FAIL — [N of M criteria met]
@@ -518,7 +530,9 @@ Below the box, report these separately, citing `file:line` where it helps the us
 verify:
 
 - **Findings and fixes** — what was applied, dismissed (with evidence), or tracked as a
-  new TODO (with its ID and the scope reason).
+  new TODO (with its ID and the scope reason). When the plan supplied the code, say which
+  defects came from the plan and which from the implementer: the operator judges models
+  on this record.
 - **Validation** — the exact commands run and their results, including every
   "not run: <reason>".
 - **Next-item plan corrections** — what step 6 changed and any status it moved, or why

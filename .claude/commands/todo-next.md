@@ -89,6 +89,24 @@ Without this, a checkpoint that runs after the operator has committed sees a cle
 and has nothing to diff. Recording one SHA here is what lets the checkpoint cover all
 three states — work uncommitted, work committed, or a mix — without guessing.
 
+### 5 — Know which model is doing the work
+
+`model:` in the plan is a recommendation. The model that writes the code can differ:
+the operator may run this command in a session backed by another model, where a
+`haiku` subagent is not Haiku. The plan file's frontmatter records the actual one:
+
+```yaml
+implemented_by: <model ID>
+```
+
+- The implementer writes it (Part 4, item 4), and you check it after the run. Use the
+  exact model ID the environment or the operator gives, never the plan's `model:` value
+  or a tier name. Write `unknown` when neither source settles it. A wrong name is worse
+  than `unknown`, because the operator judges models on this record.
+- On a retry, append a different model after a comma. Never replace the earlier one.
+- A **Claude implementer** means every ID listed starts with `claude-`. `unknown` or a
+  missing field does not count.
+
 ---
 
 ## Claude branch
@@ -151,7 +169,10 @@ context so the implementer receives the policy used to maintain the queue.
 > 3. Re-read `.local/TODO.md`, change only this item's `in progress` status to `done`,
 >    and reassess Priority/Order under the shared policy. Preserve other edits.
 >    Do not remove the row or unblock dependents yet: `done` awaits checkpoint.
-> 4. Return a brief synopsis: what was implemented, any blockers or open questions,
+> 4. In the plan file's frontmatter, set `implemented_by:` to your exact model ID as
+>    your environment states it, not the plan's `model:` value. Write `unknown` if you
+>    are not told. If the field already names another model, append yours after a comma.
+> 5. Return a brief synopsis: what was implemented, any blockers or open questions,
 >    any placement edits outside the Steps' files, and confirmation of which DoD items
 >    were satisfied. Claim only what you actually ran —
 >    a checkpoint will re-run the tests and read the diff, so an overstated claim costs
@@ -170,10 +191,11 @@ Run in the **foreground**.
 
 **First, verify the bookkeeping yourself — the synopsis is a claim, not evidence.** An
 agent can finish the code correctly and still skip every closing item it was given. Check
-that `.local/TODO.md` says `done`, reconcile Priority/Order under the shared
-policy, and re-run the test command rather than trusting that
-it was run. Fill in whatever is missing yourself instead of re-running the item; the code
-is already written and a re-run risks undoing it.
+that `.local/TODO.md` says `done` and the plan has a truthful `implemented_by:`
+(section 5), reconcile Priority/Order under the shared policy, and re-run the test
+command rather than trusting that it was run. Fill in whatever is missing yourself
+instead of re-running the item; the code is already written and a re-run risks undoing
+it.
 
 **Then review the implementation in a second subagent, and adjudicate the findings.** This
 happens here, not at checkpoint time: the diff is at its largest and freshest the moment
@@ -222,7 +244,10 @@ If `.local/REVIEW.md` already exists when you get here, the operator ran `/revie
 hand — adjudicate what is in it rather than spawning a second pass.
 
 **Then record that the review happened**, so the checkpoint reviews only what changes
-after this point instead of repeating the whole pass. In the plan file's frontmatter:
+after this point instead of repeating the whole pass. Do this only for a Claude
+implementer (section 5). Otherwise leave `reviewed:` out and say so in the report: the
+reviewer here ran on the same models as the implementer, so the checkpoint does the
+full review. In the plan file's frontmatter:
 
 ```yaml
 reviewed: <sha>
@@ -246,7 +271,7 @@ this marker are not part of the checkpoint delta; only later changes are.
 
 ### Report
 
-- Which item ran, its Effort, Priority and Order from `.local/TODO.md`, and which model implemented it.
+- Which item ran, its Effort, Priority and Order from `.local/TODO.md`, and its `implemented_by:` value.
 - Queue changes and the next eligible ready item or preparation step; do not execute it.
 - A 3–5 sentence synopsis of what was done.
 - Review outcome: findings by severity, how many applied, how many dismissed and why,
@@ -289,6 +314,7 @@ This item is set for <model>. The prompt has been written to:
 Copy that file into your <model> session. When it finishes:
 - Confirm tests pass.
 - Confirm .local/TODO.md status is updated to done and Priority/Order have been reassessed without retiring the row.
+- Confirm the plan's implemented_by: names the model you used.
 - Run /todo-checkpoint <id> to validate the DoD.
 ```
 

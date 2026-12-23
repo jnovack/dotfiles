@@ -74,6 +74,10 @@ PRIORITY AND ORDER
   independent work follows priority, with stable ties and blocker notes.
   Every lifecycle update reassesses priority/dependencies and renumbers.
   Retirement removes the row and refreshes blockers without promoting items.
+  Live work only: notes state the present (no history, no DONE rows);
+  finished items move to .local/completed/<ID>.retired.md; another repo's
+  work goes to that repo's tracker.
+  Full rule: ../docs/README.todo-commands.md#live-work-only
   /todo-next picks the smallest-Order ready item with satisfied prerequisites.
   Explicit IDs override queue position, not readiness or blockers.
   Full shared policy: ../docs/README.todo-commands.md#priority-and-order
@@ -133,13 +137,15 @@ COMMANDS
     Marks it in progress, then spawns a subagent (Claude models)
     or writes .local/<id>.PROMPT.md (non-Claude models). The agent
     reuses existing code before adding, and may edit a file the plan
-    does not name when placement requires it, recording why.
+    does not name when placement requires it, recording why. The plan
+    records implemented_by: <model ID>, the model that did the work.
     With an ID, also re-runs an in progress item whose plan carries
     a ## Corrections section from a failed checkpoint.
     Next: /todo-checkpoint <id>
 
   /todo-checkpoint <id>
-    Review whatever /todo-next did not already review, and adjudicate
+    Review whatever /todo-next did not already review (everything,
+    unless implemented_by: is a Claude model), and adjudicate
     every finding FIRST — fixes land before the tests, so the tree
     that gets tested is the tree that gets committed. In-scope findings
     are fixed; out-of-scope ones become new raw TODOs. Then run tests,

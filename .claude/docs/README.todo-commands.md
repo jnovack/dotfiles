@@ -137,16 +137,19 @@ an explicit assignment, report it and ask before changing that assignment.
    duplicates; physically arrange rows in that order. Keep concise
    `## Ordering notes` in TODO.md for priority reasons, explicit overrides,
    dependencies and unresolved blockers, naming the affected IDs. These notes
-   explain exceptions; specs remain the behavioral authority. If dependencies
+   explain exceptions; specs remain the behavioral authority. Notes follow
+   [Live work only](#live-work-only): current state of live rows, never a
+   history of them. If dependencies
    conflict or form a cycle, preserve those items' relative order, report the
    conflict and block their dispatch; the queue is not proof of eligibility.
 5. After every successful add, spec, plan, ready, dispatch, implementation
    completion, checkpoint failure or retirement, reassess affected priorities
    and the remaining queue. New findings go through the same assessment as
-   other additions. On retirement, remove the row, resolve its dependency
-   notes against the archived evidence, drop the retired ID from every
-   `Prerequisite` cell, and renumber remaining rows. Keep
-   historical references and existing sidecars intact. Never mark another
+   other additions. On retirement, remove the row, move the item's own notes
+   to `.local/completed/<ID>.retired.md`, rewrite other items' notes that
+   named it to their current state, drop the retired ID from every
+   `Prerequisite` cell, and renumber remaining rows. Keep existing sidecars
+   intact. Never mark another
    item ready/done or retire it merely because it moved or became unblocked.
    Reordering does not interrupt or restart an in-progress item.
 6. Report the affected item's priority and order, any changed priorities or
@@ -154,6 +157,34 @@ an explicit assignment, report it and ask before changing that assignment.
    item needing spec/plan/review if none is eligible). If nothing changed,
    say the assessment retained the queue. Do not execute another item as part
    of reassessment.
+
+### Live work only
+
+`.local/TODO.md` is this repo's to-do list, not its history (operator,
+2026-12-23: "if they are not todo, they are not welcome on the list; if
+they are not for this project, they belong in the repo's list"). A
+3,886-line ansible tracker, 25 rows under 211 note bullets of history, is
+what this rule prevents.
+
+- **Notes state the present.** A note on a live row says what is left,
+  the open decision, the blocker or the ordering exception. When a fact
+  changes, rewrite the note; don't append a dated update under it. No
+  "retired", "closed", "DONE" or "superseded" narratives, and no "older
+  notes below are history".
+- **Finished work leaves the list.** A retired item's row goes, and its
+  notes move to `.local/completed/<ID>.retired.md` beside its spec and plan.
+  An item closed without a checkpoint (an operator decision, a
+  superseded or dropped item, work done outside the todo flow) is retired
+  the same way. Don't keep it as a `done` row with a DONE summary.
+  `done` only means awaiting checkpoint.
+- **Other repos' work goes to their list.** An item whose remaining work
+  lives in another repo moves to that repo's `.local/TODO.md`, with its
+  sidecars. When this repo waits on it, say so in a short note naming the
+  other repo and ID. `Prerequisite` holds this tracker's IDs only.
+- **Closures and decisions live in the archive or the spec.** An operator
+  decision that shapes a live item goes into its spec, or its note when
+  there is no spec. A decision that closed an item goes into that item's
+  `.retired.md`.
 
 ### Select work
 
@@ -297,8 +328,8 @@ Anchors every cited path, symbol and signature against the current tree before w
 section: where each new symbol lives and what existing code it reuses, with a rule of three on copies (see *Keeping
 the project cohesive*). Then it runs a sonnet verification pass: do the anchors resolve, is each step executable in
 order (including whether its validation commands match anything), do the steps cover the spec's Acceptance Criteria,
-and does the placement hold up. `/todo-next` dispatches this file verbatim, so an error here is inherited as
-instruction.
+and does the placement hold up. Any patch or code the plan supplies is reviewed as an implementation, however well
+the planner tested it. `/todo-next` dispatches this file verbatim, so an error here is inherited as instruction.
 
 Every plan is written to run unattended, or to say plainly that it cannot. Its `## Commands` section lists each
 shell command the implementer and checkpoint run, verbatim and self-contained, so no agent has to invent a command
@@ -366,6 +397,10 @@ implementer reuses existing code before adding, and may edit a file the plan doe
 when placement requires it, recording why in the plan's Placement table. The item you get back has already had its obvious defects
 removed, rather than leaving them for a hand-run `/review` to find later.
 
+**Who did the work:** the run records `implemented_by: <model ID>` in the plan, the model
+that actually wrote the code, which can differ from the recommended `model:`. Unless every
+ID starts with `claude-`, no `reviewed:` marker is written.
+
 **Non-Claude models:** Writes the raw prompt to `.local/<id>.PROMPT.md` and stops. Copy that file into your
 external model session. When it finishes, run `/todo-checkpoint <id>`.
 
@@ -383,8 +418,9 @@ empty and the item has no untracked files. Fixes adjudicated before the marker w
 written are not in the delta. If `git diff <reviewed>` fails (for example the unreferenced
 snapshot was garbage-collected), it runs the full review and says why. The checkpoint
 creates no live marker; its orchestrator may only repeat the plan's fresh-scratch
-`git stash create` probes, and the reviewer never writes to Git. With no marker (a
-non-Claude item, or one implemented by hand) it runs the full review itself. Either way
+`git stash create` probes, and the reviewer never writes to Git. With no marker (an
+item implemented by hand), or when `implemented_by:` is missing, `unknown` or names a
+non-Claude model, it runs the full review itself, whatever `reviewed:` says. Either way
 the review comes *before* the tests, because adjudicating a finding changes code and the
 test run has to validate the tree that will actually be committed. If you already ran
 `/review` by hand, the existing `.local/REVIEW.md` is used instead of spawning a pass.
