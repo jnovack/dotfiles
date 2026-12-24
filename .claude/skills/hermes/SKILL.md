@@ -69,6 +69,13 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
   - Never ask for chr() assembly: the operator rejected it (2026-12-11).
     Have Hermes remove credential-shaped text from files, or describe it
     in prose, rather than write it more cleverly.
+- **Hermes's replies are scrubbed by the same redactor** before they are
+  stored or delivered (`_assistant_content_for_storage()`; FIX-MASK-01,
+  2026-12-23). A status word right after a secret-like name (a `--apikey:`
+  flag, a `*_TOKEN` key) reaches Claude as `***`. Ask for each status on its
+  own line in the form `step N: pass`, never as the value of a secret-like
+  name. Read a `***` in a reply as possibly Hermes's own word, masked, not
+  proof that the tool output was masked (operator accepted this as designed).
 
 ## Whose tokens count
 
@@ -224,6 +231,15 @@ After every round, note its job and deliverable where the work is tracked
 Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
+
+- **2026-12-23, synology-mcp tool reload (TASK-DEPLOY-01).** After an MCP
+  server gained tools, the operator's refresh showed them in the
+  dashboard, but two rounds still got the old list: the gateway is a
+  separate process and reloads only when the server's entry changes.
+  Rule: before a round that needs new tools, check over SSH that
+  `~/.hermes/logs/agent.log` has a new `registered N tool(s)` line for the
+  server. If not, ask the operator to turn the server off and on in the
+  dashboard.
 
 - **2026-12-23, synology-mcp refusal tests (TASK-CHANGECHECK-01).**
   - The prompt said to find the project under `/volume1/docker/s3` and

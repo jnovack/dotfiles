@@ -24,6 +24,12 @@ name or skill in the request overrides the inference, but not the disk check.
 - **Prep:** a `ready` row is reviewed again only if the user asks for it. A row
   that is `raw` or `spec'd` needs `/todo-plan` first: say so and stop. An
   `in progress` or `done` row is not a prep target.
+- **Prep called by `/todo-plan`:** its step 6b invokes this skill. Do not run
+  `/todo-plan` again. Do Steps 2–5, then return the outcome to step 6b instead
+  of naming a next command; where a step below says stop, return that reason.
+  Step 6b owns the row's final status, since `ready` there also needs Claude's
+  agreement. When the user asks for the handoff directly, the status Codex
+  leaves stands.
 - **Closeout:** a `done` row has not been checkpointed. Say `/todo-checkpoint`
   runs first, and stop. Closing out an unchecked item would review work that
   has not passed its Definition of Done.
@@ -67,7 +73,9 @@ Follow the global Running Codex rule: `codex exec` runs only inside a subagent.
 
 1. `mktemp -d "<scratchpad>/codex.XXXXXX"` gives `<job>`, a fresh directory
    per run (`.local/` if the session lists no scratchpad; never `/tmp`).
-2. Snapshot `git status --porcelain` and `git diff --stat`.
+2. Snapshot `git status --porcelain` and `git diff --stat`. For prep, also copy
+   the tracker, spec and plan into `<job>/before/`: `.local/` is gitignored, so
+   git shows none of Codex's edits to them.
 3. Dispatch the Agent tool, `subagent_type: general-purpose`, `model: haiku`,
    in the foreground, with this prompt (placeholders expanded):
 
@@ -95,7 +103,9 @@ The subagent's reply is a convenience; the job files are the evidence.
    reviewed. A missing exit file means Codex may still be live: report `<job>`
    and start nothing over it.
 2. Read `<job>/codex-last.txt` yourself, and diff `git status --porcelain` and
-   `git diff --stat` against the snapshot.
+   `git diff --stat` against the snapshot. For prep, also diff the three files
+   against `<job>/before/`; after a resume (Step 5), use the first job's copies,
+   so the diff covers every round.
 3. Check scope. Prep may change only the item's spec, plan and tracker row.
    Closeout may change only files tied to the item. Refactor may change only
    files that belong to `PHASE` plus the tracking file, and `NEXT_PHASE` must

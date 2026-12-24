@@ -221,7 +221,8 @@ Shared personal skills live in `.codex/skills/`:
 - `todo-closeout`
 - `todo-design-review`
 
-You don't type these by hand. The Claude skill `codex-handoff` triggers when you
+You don't type these by hand. `/todo-plan` ends with a `$todo-design-review` run
+unless you say "no review". The Claude skill `codex-handoff` triggers when you
 mention Codex alongside a TODO, a refactor phase or a handoff ("hand off to
 codex", "have codex prep it", "pass to codex"). It picks the skill for the
 current boundary: `$todo-design-review` after `/todo-plan`, `$todo-closeout`

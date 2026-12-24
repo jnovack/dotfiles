@@ -107,8 +107,9 @@ A wrong spec is the most expensive failure in this workflow, because nothing
 downstream catches it. `/todo-plan` transforms the spec without checking it;
 `/todo-next`'s reviewer and `/todo-checkpoint` both judge the implementation
 *against* the spec. A spec that misstates the tree therefore produces faithful
-wrong work that passes every gate. The only other check is the human at
-`/todo-ready`, and they are reading prose, not running greps.
+wrong work that passes every gate. The only other checks are `/todo-plan`'s
+Codex review, which can be skipped or unavailable, and the human at
+`/todo-ready`, who is reading prose, not running greps.
 
 Spawn **one `general-purpose` subagent on `model: sonnet`, in the foreground**,
 report-only. This is mechanical checking, not judgement — do not spend opus on
@@ -148,7 +149,7 @@ finding would change the item's scope rather than its accuracy, raise it with
 the user instead of quietly widening the spec.
 
 Do not spawn a second verification round over your own corrections. One round,
-then the human gate at `/todo-ready`.
+then `/todo-plan`'s Codex review or the human gate at `/todo-ready`.
 
 ### 7 — Estimate Effort
 

@@ -83,8 +83,8 @@ creates `.local/.gitignore` (`*` / `!.gitignore`) the first time it runs.
 | 2 | P2 | TEST-SMOKE-01 | test | raw | — | FEAT-REGISTRY-01 | Add smoke tests for get-* binaries |
 ```
 
-The table is maintained by the skills. Do not edit status values by hand — use `/todo-ready` and let `/todo-next` and
-`/todo-checkpoint` handle `done`.
+The table is maintained by the skills. Do not edit status values by hand — let `/todo-plan` or `/todo-ready` set
+`ready`, and `/todo-next` and `/todo-checkpoint` handle `done`.
 
 ## Priority and order
 
@@ -318,7 +318,7 @@ never states. The second is what earns it: every claim in a spec can be true whi
 It also writes Constraints with placement in mind: a constraint forbidding changes to a shared helper forces a copy, so
 it is kept only when genuinely required, with its reason.
 
-### `/todo-plan <id>`
+### `/todo-plan <id> [--no-review]`
 
 Reads the spec. Writes `<id>.plan.md` with a numbered implementation plan, a model recommendation, and a DoD
 checklist. Bumps status to `planned`, and revises the `Effort` column if writing the concrete steps shows the item
@@ -363,10 +363,23 @@ The model recommendation follows this guide:
 
 The user can edit the `model:` field to any value, including non-Claude models.
 
+Once the row is `planned`, the command runs a Codex design review through the `codex-handoff` skill. Codex may correct
+the spec and plan, and its questions come back to you.
+
+| Review outcome | Row |
+| --- | --- |
+| Codex passes, and Claude agrees after reading its changes | `ready`, unless one of `/todo-ready`'s own checks blocks it |
+| Codex passes, but Claude disagrees | `planned`, even if Codex wrote `ready`; the report says what Claude disagrees with |
+| Codex did not start, was out of usage, failed, reported a blocker, or has an unanswered question | `planned`, with the reason |
+| Skipped with `--no-review`, "no review", "skip review", "just plan" or similar | `planned` |
+
+The opt-out skips only Codex. The sonnet verification pass always runs.
+
 ### `/todo-ready <id>`
 
-Confirms the plan file exists and bumps status from `planned` to `ready`. This is the human review gate — run it
-after you have read the plan and are satisfied with it. Its report lists every copy the plan keeps, so a duplication
+Confirms the plan file exists and bumps status from `planned` to `ready`. This is the human review gate for every
+item `/todo-plan`'s Codex review did not already make `ready`, and for any a checkpoint moved back to `planned`. Run
+it after you have read the plan and are satisfied with it. Its report lists every copy the plan keeps, so a duplication
 is approved deliberately rather than unseen. It also shows the `plan-loop-check` verdict: `Unattended: NO` does not
 block `ready`, but it tells you `/todo-loop` will stop before this item.
 
@@ -570,7 +583,7 @@ step:
   near-equivalent, put new code in the module that owns the concern, and apply a rule of
   three — any copy, "mirror", or third hand-maintained copy of a list or constant must
   extract the shared piece or record why not. Its verifier checks the placement.
-- **`/todo-ready`** shows you every copy the plan keeps.
+- **`/todo-plan`'s report and `/todo-ready`** show you every copy the plan keeps.
 - **`/todo-next`** has the agent reuse before adding, and lets it edit a shared file the
   plan did not name rather than copy code to stay inside the plan's files.
 - **`/todo-checkpoint`** reviews placement, and turns a consolidation too large for the

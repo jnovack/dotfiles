@@ -50,8 +50,8 @@ argument.
 
 - Never use AskUserQuestion and never wait for input.
 - Only `ready` items run. Never mark an item `ready`, and never run a `planned`,
-  `spec'd` or `raw` item: `ready` is the operator's approval and the loop cannot
-  give it.
+  `spec'd` or `raw` item: `ready` is an approval, given by the operator or by
+  `/todo-plan`'s Codex review, and the loop cannot give it.
 - Never edit `.local/TODO.md` statuses by hand. The todo skills own them.
 - **The loop never commits.** `/todo-checkpoint` runs `git autocommit` on PASS or
   WARN, as its own file instructs; that is the only commit in a run. Never run

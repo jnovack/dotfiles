@@ -8,6 +8,10 @@ model: haiku
 
 Mark a planned TODO item as ready for execution after the user has reviewed the plan.
 
+`/todo-plan` step 6b applies steps 2–4 itself when its Codex review passes and Claude
+agrees, so this command is for the items it left `planned` and those a checkpoint moved
+back. Change those steps with both callers in mind.
+
 Before any successful tracker update or default queue selection, read and apply
 [Priority and order](../docs/README.todo-commands.md#priority-and-order).
 It defines the table schema, priority assessment, dependency checks, stable

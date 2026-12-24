@@ -117,19 +117,26 @@ COMMANDS
     Skips questions if the existing description is already detailed.
     Next: /todo-plan <id>
 
-  /todo-plan <id>
+  /todo-plan <id> [--no-review]
     Read the spec, write <id>.plan.md with implementation steps,
     placement decisions (reuse before adding; rule of three on
     copies), model recommendation, and DoD checklist. Bump to planned.
     Revise Effort if the steps change the picture. Lists every shell
     command in ## Commands and declares unattended: yes | no — reason,
     checked by ~/.claude/bin/plan-loop-check against deny/ask rules.
-    Next: review the plan, then /todo-ready <id>
+    Then runs a Codex design review. Passed and Claude agrees: bump
+    to ready, under /todo-ready's rules. Anything else (Codex
+    unavailable, failed, blocked, or Claude disagrees): stays
+    planned, with the reason. "no review" in any clear wording
+    skips Codex and just plans.
+    Next: /todo-next <id> if ready; if planned, review the plan,
+    then /todo-ready <id>
 
   /todo-ready <id>
     Confirm plan file exists, bump to ready. Shows any copies the
     plan keeps and the Unattended verdict, since this is the human
     gate. Unattended: NO means /todo-loop will stop before the item.
+    Only needed for items /todo-plan or a checkpoint left planned.
     Next: /todo-next
 
   /todo-next [id]

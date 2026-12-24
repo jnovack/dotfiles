@@ -485,7 +485,8 @@ after the run costs a failed checkpoint.
    `/todo-plan` step 3c. Where a step needs the operator, or no permitted equivalent
    exists, write `unattended: no — <reason>` rather than inventing a workaround. Run
    the check again and report its final output.
-4. **Respect the human gate.** `ready` means the operator approved the plan as written.
+4. **Respect the approval.** `ready` means the plan was approved as written, by the
+   operator or by `/todo-plan`'s Codex review with Claude agreeing.
    Mechanical corrections — a drifted anchor, a renamed symbol, a broken command, a
    reused helper replacing a copy, a `## Commands` section transcribed from commands the
    plan already names, a denied command swapped for an equivalent — keep the status.

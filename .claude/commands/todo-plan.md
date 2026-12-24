@@ -1,11 +1,12 @@
 ---
-description: Turn a spec'd TODO item into an implementation plan with a model tag and DoD checklist
-argument-hint: <id>
+description: Turn a spec'd TODO item into an implementation plan with a model tag and DoD checklist, then have Codex review it (skip with "no review") and mark it ready if the review passes and Claude agrees
+argument-hint: <id> [--no-review]
 ---
 
 # /todo-plan
 
-Turn a spec'd TODO item into an implementation plan with a model tag and DoD checklist.
+Turn a spec'd TODO item into an implementation plan with a model tag and DoD checklist,
+then have Codex review it.
 
 Before any successful tracker update or default queue selection, read and apply
 [Priority and order](../docs/README.todo-commands.md#priority-and-order).
@@ -15,6 +16,11 @@ ordering and reporting. Invalid invocations that stop at a gate stay read-only.
 ## What to do
 
 ### 1 — Load the spec
+
+The ID is the `CATEGORY-DESCRIPTOR-##` token, wherever it sits in the arguments. If
+the other words clearly ask for no review (`--no-review`, `no review`, `skip review`,
+`without review`, `just plan` or similar), skip step 6b and nothing else: step 5 still
+runs. Judge only the words outside the ID, so `FEAT-REVIEW-01` alone is no opt-out.
 
 Read `.local/todos/<id>.spec.md`.
 
@@ -114,8 +120,8 @@ global deny list blocks in every permission mode.
   `unattended: no — <reason>` when any step needs the operator. That includes live or
   external services, credentials, a privileged or destructive action, a judgment call,
   or a command with no permitted equivalent. `no` is a legitimate answer. An item that
-  cannot run unattended must say so here, where the operator sees it at `/todo-ready`,
-  rather than at 3am.
+  cannot run unattended must say so here, where the operator sees it in step 7's report
+  and at `/todo-ready`, rather than at 3am.
 
 ### 4 — Write the plan file
 
@@ -254,7 +260,8 @@ cannot run in the loop. Never edit settings to make a plan pass. A missing helpe
 
 ### 6 — Update .local/TODO.md
 
-Change the item's status from `spec'd` to `planned`. Reassess Priority and
+Change the item's status from `spec'd` to `planned`. When re-planning a `ready`
+item, set `planned` too: the approval was for the old plan. Reassess Priority and
 Order from the concrete plan, dependencies and any newly verified impact.
 Maintain and renumber the queue under the shared policy, preserving explicit
 operator assignments and all unrelated lifecycle statuses.
@@ -270,6 +277,43 @@ larger or smaller than it read (more files touched than expected, a migration
 the spec did not call out, or conversely a change that collapsed to a few
 lines), update the value. Note the change in the report if you make one.
 
+### 6b — Codex design review
+
+Skip this step if step 1 found an opt-out. The row stays `planned`.
+
+Start only after step 5's subagent has returned and you have adjudicated its report:
+Codex edits the same spec and plan files.
+
+Invoke the `codex-handoff` skill for this ID at its prep boundary, including its
+question round. It owns the prompt, the dispatch and the checks on the job. **This step
+owns the row's final status**: Codex may write `ready` itself, but here its pass is only
+half of the decision.
+
+If the skill reports that Codex may still be running, edit nothing more. Go to step 7
+and warn that Codex can still change the spec, plan and row. Otherwise:
+
+1. If Codex wrote `ready`, set the row back to `planned` before judging anything. An
+   interrupted session then cannot leave an unjudged `ready` for `/todo-loop` to run.
+2. If Codex changed the plan, run step 5b again and re-check the `Prerequisite` and
+   `Effort` columns as in step 6, whatever the outcome. Do not repeat step 5.
+3. Decide:
+   - **No pass** — Codex did not start, was unavailable or out of usage, failed,
+     reported a blocker, or left a question the user has not answered. The row stays
+     `planned`. Codex may have stopped mid-edit, so report any spec or plan changes it
+     left; do not revert them.
+   - **Pass** — Codex finished the review with no blocker and no open question. It also
+     counts as a pass when an unmet prerequisite is the only thing Codex held back
+     `ready` for: Codex wants every prerequisite satisfied, while `/todo-ready` accepts
+     a pending one, and its rule decides below. Read every change Codex made to the
+     spec, plan and row. Agree only if each claim is true in the tree, the spec still
+     asks for what the user asked for, nothing was added that its goal does not need,
+     and Codex edited nothing else.
+     - **You agree:** apply steps 2–4 of [`/todo-ready`](todo-ready.md), which set
+       `ready` or name the blocker that keeps the row `planned`. Apply them here rather
+       than invoking the command, so step 7 stays the one report.
+     - **You disagree:** the row stays `planned`. Do not rework Codex's edits until you
+       agree with them: that would mark ready a plan nobody else reviewed.
+
 ### 7 — Report
 
 - Confirm the plan was written. Report Priority, Order, queue changes and the next eligible ready item or preparation step.
@@ -282,4 +326,18 @@ lines), update the value. Note the change in the report if you make one.
   or "clean" — and name anything left as a known risk.
 - State the loop-safety result on its own line: `Unattended: yes`, or
   `Unattended: NO — <reason> — /todo-loop will stop before this item`.
-- Suggest next step: review the plan file and run `/todo-ready <id>` when satisfied.
+- State the Codex review outcome on its own line, then summarize what Codex changed:
+  - `Codex review: passed, Claude agrees — ready`
+  - `Codex review: passed, Claude disagrees — planned — <what you disagree with>`
+  - `Codex review: passed, Claude agrees — planned — <blocker from /todo-ready step 4>`
+  - `Codex review: not passed — planned — <reason>`
+  - `Codex review: skipped on request — planned`
+- When the row is `ready`, add the `Pending` line from `/todo-ready` step 5. The operator
+  may never run that command for this item, so this report is where they see it, the
+  copies kept and the `Unattended` verdict.
+- Suggest the next step:
+  - `ready`: `/todo-next <id>`, once any pending prerequisites retire.
+  - `planned` after a skipped review, or one that never started: read the plan and run
+    `/todo-ready <id>` when satisfied, or ask for a Codex review of `<id>` to retry.
+  - `planned` for any other reason: resolve what the review line names (fix the plan,
+    answer the question, clear the blocker), then `/todo-ready <id>`.
