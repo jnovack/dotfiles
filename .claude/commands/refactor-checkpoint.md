@@ -357,6 +357,10 @@ recorded disposition does. Repairs never turn blocked or partial work into compl
    reproduce have been fixed, and carrying them forward sends the next run to redo
    work that is already done.
 
+   Add every command a correction needs to the phase's `### Commands` bash fence.
+   The safety gate reads only shell fences, so a command implied by prose is never
+   checked before the retry.
+
 3. Append a Session Log row:
    `| YYYY-MM-DD | Phase N — [name] | [model] | Checkpoint failed | [what must be fixed, brief] |`
 

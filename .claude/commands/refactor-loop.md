@@ -28,8 +28,8 @@ the **index**.
 Flags:
 
 - `--through N` — the last phase this run may execute. Default: the final phase
-  minus one. The final phase needs the operator, so it runs only when `--through`
-  names it explicitly.
+  minus one. The final phase runs only when `--through` names it and its
+  `**Unattended:**` is `yes`; it defaults to `no`, so the loop stops at its gate.
 - `--max-fails K` — consecutive checkpoint FAILs of one phase before stopping.
   Default `2`.
 
@@ -299,11 +299,13 @@ required, not when the command legitimately skips it.
    If Codex is already marked out of usage for this run (§When Codex is out of
    usage), skip the handoff and go to step 5.
 
-   Snapshot `git status --porcelain` and `git diff --stat` (keep the
+   Snapshot `git status --porcelain`, `git diff --stat` and, unless the refactor
+   retired, `grep '^\*\*Unattended:\*\*' .local/REFACTOR.<kebab>.md` (keep the
    output in context), then run the handoff per §Running Codex (Handoff line), with
    `<handoff prompt>` = `'$refactor-handoff PHASE=<PHASE> NEXT_PHASE=<PHASE+1>
    refactor=<kebab> (tracking file <tracking file>). Run unattended; do
-   not ask questions, and do not run git add/commit/push or any live service.'`,
+   not ask questions, do not change any phase's **Unattended:** field, and do not
+   run git add/commit/push or any live service.'`,
    where `<tracking file>` is `.local/REFACTOR.<kebab>.md`, or the archive path above
    after a retirement.
    `<sp>` is the session scratchpad directory from the system prompt (`.local/` if
@@ -324,6 +326,10 @@ required, not when the command legitimately skips it.
      file Codex changed must belong to `PHASE` (its **Files to modify**, its tests
      and docs, or a recorded `placement:` edit). The next phase's Phase Map row must
      still be `Not started`. Otherwise → stop.
+   - Rerun the `grep` for `**Unattended:**` and compare it with the snapshot.
+     Any difference → stop. The tracking file is gitignored, so `git status`
+     cannot show Codex turning a `no` into a `yes`, and the safety gate only
+     reads the current value.
    - Run the Test Command yourself. Not green → stop.
    - `.local/COMMIT-MSG.txt` exists → `git autocommit`. A failed commit (for example
      a hook rejection) → stop. Tree clean and no message → nothing to commit;
@@ -346,7 +352,8 @@ required, not when the command legitimately skips it.
    of spawning an agent: this session launches the Codex subagent itself per
    §Running Codex (Codex phase line), or the Claude stand-in when Codex is out of
    usage (§When Codex is out of usage); the dispatch subagent never runs Codex. Take a new
-   pre-launch snapshot of `git status --porcelain` and `git diff --stat` for this
+   pre-launch snapshot of `git status --porcelain`, `git diff --stat` and the
+   `**Unattended:**` lines for this
    execution phase (never reuse step 4's), apply step 5's exit, scope and test checks
    to it against that snapshot and the selected execution phase, and do not
    commit before step 2's checkpoint has passed. Step 5's successor-Not-started

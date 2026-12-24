@@ -330,6 +330,49 @@ class PlanLoopCheck(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("phase header", out)
 
+    def test_phase_unfilled_schema_template_does_not_opt_in(self):
+        # A phase copied from /refactor-init without deciding `Unattended` must
+        # fail the gate; a literal `yes` in the template is a silent opt-in.
+        with open(os.path.join(BIN, "..", "commands", "refactor-init.md"), encoding="utf-8") as fh:
+            doc = fh.read()
+        schema = doc.split("\n````text\n", 1)[1].split("\n````\n", 1)[0]
+        schema = schema.replace("phase:K:", "phase:3:")
+        path = self.phase_file(schema)
+        for n in (1, 3):
+            with self.subTest(n):
+                code, out, _ = self.check(path, phase=n)
+                self.assertEqual(code, 1)
+                self.assertIn("must be `yes` or `no", out)
+
+    def test_phase_unattended_in_html_comment_does_not_opt_in(self):
+        extra = "**Baseline:** —\n<!-- example of the opt-in:\n**Unattended:** yes\n-->\n"
+        block = phase_block(2, unattended=None).replace("**Baseline:** —\n", extra)
+        code, out, _ = self.phase_check(block)
+        self.assertEqual(code, 1)
+        self.assertIn("no `**Unattended:**`", out)
+
+    def test_phase_commands_in_html_comment_do_not_count(self):
+        section = "<!--\n### Commands\n\n%sbash\ngo test ./...\n%s\n-->\n" % (FENCE, FENCE)
+        code, out, _ = self.phase_check(phase_block(2, commands_section=section))
+        self.assertEqual(code, 1)
+        self.assertIn("no `### Commands`", out)
+
+    def test_phase_comment_opener_in_code_span_hides_nothing(self):
+        block = phase_block(2).replace("**Unattended:**", "Keep the `<!--` marker.\n**Unattended:**")
+        code, out, _ = self.phase_check(block)
+        self.assertEqual((code, out), (0, "PASS  thing#2"))
+
+    def test_inline_triple_backticks_do_not_open_a_fence(self):
+        # Read as a fence opener, this line swallowed the next real bash fence
+        # and its commands were never policy-checked.
+        extra = "\n%sinline%s is a code span.\n\n%sbash\nrsync a b\n%s\n" % (FENCE, FENCE, FENCE, FENCE)
+        code, out, _ = self.phase_check(phase_block(2, step_extra=extra))
+        self.assertEqual(code, 1)
+        self.assertIn("denied by Bash(rsync *)", out)
+        code, out, _ = self.check(self.write(plan("go test ./...", extra=extra)))
+        self.assertEqual(code, 1)
+        self.assertIn("denied by Bash(rsync *)", out)
+
     def test_phase_commands_missing_fails(self):
         code, out, _ = self.phase_check(phase_block(2, commands=None))
         self.assertEqual(code, 1)

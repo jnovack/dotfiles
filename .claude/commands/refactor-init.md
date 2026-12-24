@@ -428,7 +428,7 @@ One phase per `/refactor-next` invocation. The orchestrator does not chain phase
 **Model:** Sonnet
 **Baseline:** —
 **Reviewed:** —
-**Unattended:** yes
+**Unattended:** [yes | no — <reason>]
 <!-- yes, or: no — <reason>. The actual LAST phase gets "no — final phase needs the
      operator". Any other phase: yes only if every command it needs is listed in
      ### Commands and permitted; otherwise no with the reason. -->
@@ -526,7 +526,7 @@ a markdown checklist. Add any items surfaced during Step 3 review.]
 **Model:** Opus
 **Baseline:** —
 **Reviewed:** —
-**Unattended:** yes
+**Unattended:** [yes | no — <reason>]
 <!-- A cohesion phase placed before the final phase uses the ordinary yes/no decision.
      Only when it is appended as the actual last phase: "no — final phase needs the
      operator". -->

@@ -219,7 +219,10 @@ def shell_events(lines):
         stripped = line.strip()
         if fence is None:
             m = re.match(r"^\s*(```+|~~~+)\s*([A-Za-z0-9_+-]*)", line)
-            if m:
+            # CommonMark: a backtick opener's line holds no further backtick.
+            # Without this, inline ```code``` at the start of a line "opens" a
+            # fence that swallows the next real bash fence unchecked.
+            if m and not (m.group(1)[0] == "`" and "`" in line[m.end(1):]):
                 fence = (m.group(1), m.group(2).lower())
             else:
                 yield "text", i, line
@@ -313,6 +316,19 @@ HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*$")
 FIELD = re.compile(r"^\*\*Unattended:\*\*[ \t]*(.*?)[ \t]*$")
 
 
+def comment_open_after(line, inside):
+    """Whether an HTML comment is still open after this Markdown line. Markers
+    quoted in inline code spans are text, not comments."""
+    if not inside:
+        line = re.sub(r"(`+).*?\1", "", line)
+    while True:
+        marker = "-->" if inside else "<!--"
+        at = line.find(marker)
+        if at < 0:
+            return inside
+        line, inside = line[at + len(marker):], not inside
+
+
 def phase_id(path, n):
     """`<kebab>#<N>` from REFACTOR.<kebab>.md or REFACTOR.<kebab>.completed.md;
     any other filename reports its stem."""
@@ -372,9 +388,13 @@ def check_phase(path, n, rules):
     commands = []             # heading indexes of real `### Commands`
     boundaries = []           # indexes of level 1-3 headings, which end a section
     cmds = []                 # (index, logical) for every shell fence line in the block
+    hidden = False            # inside an HTML comment: no opt-in, no inventory
     for kind, i, line in shell_events(block):
         if kind == "cmd":
-            cmds.append((i, line))
+            cmds.append((i, line, hidden))
+            continue
+        was_hidden, hidden = hidden, comment_open_after(line, hidden)
+        if was_hidden:
             continue
         h = HEADING.match(line)
         if h:
@@ -411,8 +431,8 @@ def check_phase(path, n, rules):
         end = min([b for b in boundaries if b > start], default=len(block))
 
     listed = 0
-    for i, logical in cmds:
-        if start is not None and start < i < end:
+    for i, logical, commented in cmds:
+        if start is not None and start < i < end and not commented:
             listed += 1
         problems.extend(policy_problems(logical, rules, seen))
     if not commands:

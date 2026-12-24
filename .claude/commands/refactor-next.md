@@ -215,9 +215,10 @@ selected refactor's real tracking-file name so the subagent never has to resolve
 >
 > **Run shell commands as the phase's `### Commands` section lists them.** Do not swap
 > a listed command for another tool. A step written in prose maps to a line in that
-> section, so use the line. If a step, the Definition of Done or the Test Command needs
-> a command the section does not list, that is a blocker: do not invent an equivalent.
-> Take the partial path below and name the missing command in the `Partial` row. If a
+> section, so use the line. If a step, a Corrections item, the Definition of Done or the
+> Test Command needs a command the section does not list, that is a blocker: do not
+> invent an equivalent.
+> Take the partial path above and name the missing command in the `Partial` row. If a
 > command is denied or the permission system refuses it, do not retry it in another
 > form or through another tool. Stop through the same partial path and report the
 > exact denied command as a blocker. A denial is the operator's policy, and you may
