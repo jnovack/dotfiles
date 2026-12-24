@@ -46,6 +46,7 @@ Machine-local additions live outside the repo:
 - `~/.zshrc.local`
 - `~/.gitconfig.local`
 - `~/.p10k.local.zsh`
+- `~/.tmux.conf.local`
 
 The canonical files load those local companions natively, so there is no
 generated merged file to maintain.

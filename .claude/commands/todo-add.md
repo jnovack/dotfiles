@@ -71,7 +71,7 @@ If `.local/TODO.md` does not exist, create it:
 ```markdown
 # TODO
 
-| Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+| ID | Priority | Type | Status | Effort | Prerequisite | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 ```
 

@@ -77,10 +77,10 @@ creates `.local/.gitignore` (`*` / `!.gitignore`) the first time it runs.
 ```markdown
 # TODO
 
-| Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+| ID | Priority | Type | Status | Effort | Prerequisite | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | — | Migrate service to RegistryRunner |
-| P2 | TEST-SMOKE-01 | test | raw | — | FEAT-REGISTRY-01 | Add smoke tests for get-* binaries |
+| FEAT-REGISTRY-01 | P1 | refactor | ready | Medium | — | Migrate service to RegistryRunner |
+| TEST-SMOKE-01 | P2 | test | raw | — | FEAT-REGISTRY-01 | Add smoke tests for get-* binaries |
 ```
 
 The table is maintained by the skills. Do not edit status values by hand — let `/todo-plan` or `/todo-ready` set

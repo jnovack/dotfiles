@@ -357,16 +357,16 @@ tracker proves it.
 # keyed by ID so reordered rows and summary edits never show as changes.
 # Columns are located by header name: a positional $4/$5 reads Type as Status
 # (Type sits between ID and Status), and every check below goes blind.
-awk -F'|' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort > <sp>/todo-status-base.txt
+awk -F'|' '/^\|(.*\|)? ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; t=1; next} !/^\|/{t=0} t && !/^\| *:?-/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort > <sp>/todo-status-base.txt
 # Duplicate IDs (before and after the dispatch; prints nothing when every ID is unique)
-awk -F'|' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {id=$c["ID"]; gsub(/^ +| +$/, "", id); print id}' .local/TODO.md | sort | uniq -d
+awk -F'|' '/^\|(.*\|)? ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; t=1; next} !/^\|/{t=0} t && !/^\| *:?-/ {id=$c["ID"]; gsub(/^ +| +$/, "", id); print id}' .local/TODO.md | sort | uniq -d
 # Pre-dispatch HEAD (before a checkpoint dispatch)
 git rev-parse HEAD > <sp>/todo-pre-head.txt
 # Status now (after the dispatch)
-awk -F'|' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort
+awk -F'|' '/^\|(.*\|)? ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; t=1; next} !/^\|/{t=0} t && !/^\| *:?-/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort
 # Row (matched in the ID column: a plain grep for '| <ID> |' also hits every
 # row whose Prerequisite cell names <ID>)
-awk -F'|' -v id='<ID>' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {v=$c["ID"]; gsub(/^ +| +$/, "", v); if (v==id) print}' .local/TODO.md
+awk -F'|' -v id='<ID>' '/^\|(.*\|)? ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; t=1; next} !/^\|/{t=0} t && !/^\| *:?-/ {v=$c["ID"]; gsub(/^ +| +$/, "", v); if (v==id) print}' .local/TODO.md
 # Corrections
 grep -n '^## Corrections' .local/todos/<ID>.plan.md
 # Completed files

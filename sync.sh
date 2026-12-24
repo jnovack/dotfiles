@@ -34,6 +34,7 @@ ensure_dir "$HOME/.config"
 ensure_local_stub "$HOME/.zshrc.local" "# Machine-local zsh additions live here."
 ensure_local_stub "$HOME/.gitconfig.local" "# Machine-local git settings live here."
 ensure_local_stub "$HOME/.p10k.local.zsh" "# Machine-local p10k additions live here."
+ensure_local_stub "$HOME/.tmux.conf.local" "# Machine-local tmux settings live here."
 
 # Name the machine-local companion a canonical file actually sources. Appending
 # ".local" is right for .zshrc and .gitconfig but not for .p10k.zsh, whose
