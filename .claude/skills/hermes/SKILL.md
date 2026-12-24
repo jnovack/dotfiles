@@ -237,9 +237,11 @@ of looping and time spent, not as cost.
   dashboard, but two rounds still got the old list: the gateway is a
   separate process and reloads only when the server's entry changes.
   Rule: before a round that needs new tools, check over SSH that
-  `~/.hermes/logs/agent.log` has a new `registered N tool(s)` line for the
-  server. If not, ask the operator to turn the server off and on in the
-  dashboard.
+  `~/.hermes/logs/agent.log` or `gateway.log` has a new
+  `registered N tool(s)` line for the server. Grep both: the line has
+  landed in each (FEAT-NASADMIN-01 found it only in `agent.log`, where
+  an earlier check had found it only in `gateway.log`). If not, ask the
+  operator to turn the server off and on in the dashboard.
 
 - **2026-12-23, synology-mcp refusal tests (TASK-CHANGECHECK-01).**
   - The prompt said to find the project under `/volume1/docker/s3` and
