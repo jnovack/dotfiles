@@ -24,12 +24,12 @@ operator assignments; priority never substitutes for readiness.
   "ID not found in .local/TODO.md." and stop. If its status is `ready`, proceed. If its
   status is `in progress`, see **Retry after a failed checkpoint** below. For any other
   status, report the current status and the appropriate prior step, and stop.
-- Otherwise: select the eligible `ready` item with the smallest `Order`.
+- Otherwise: select the first eligible `ready` item in the table.
   Verify hard dependencies (start from the row's `Prerequisite` cell, then
   the spec) and external prerequisites; skip blocked ready
   items and report why. If all ready items are blocked, report their blockers
   and stop. If no `ready` items exist: report "No ready items. Use `/todo-ready <id>` to mark a
-  planned item ready." Report the lowest-Order item's required preparation
+  planned item ready." Report the first item's required preparation
   step, then stop. Never pick an `in progress` item without an explicit
   ID — a retry is a deliberate act, not something to sweep up automatically.
 
@@ -67,7 +67,7 @@ Change the item's status in `.local/TODO.md` from `ready` to `in progress` befor
 dispatching. This makes a crashed or abandoned run visible, and it is the
 status a failed `/todo-checkpoint` rolls back to.
 
-Re-read the tracker, preserve other rows, and reassess/renumber the queue
+Re-read the tracker, preserve other rows, and reassess/reorder the queue
 under the shared policy without interrupting other in-progress work.
 
 Then record the current commit in the plan file's frontmatter, so the checkpoint can
@@ -167,7 +167,7 @@ context so the implementer receives the policy used to maintain the queue.
 >    If the plan carries a `## Corrections` section, every item in it must also be
 >    satisfied.
 > 3. Re-read `.local/TODO.md`, change only this item's `in progress` status to `done`,
->    and reassess Priority/Order under the shared policy. Preserve other edits.
+>    and reassess priority and row order under the shared policy. Preserve other edits.
 >    Do not remove the row or unblock dependents yet: `done` awaits checkpoint.
 > 4. In the plan file's frontmatter, set `implemented_by:` to your exact model ID as
 >    your environment states it, not the plan's `model:` value. Write `unknown` if you
@@ -192,7 +192,7 @@ Run in the **foreground**.
 **First, verify the bookkeeping yourself — the synopsis is a claim, not evidence.** An
 agent can finish the code correctly and still skip every closing item it was given. Check
 that `.local/TODO.md` says `done` and the plan has a truthful `implemented_by:`
-(section 5), reconcile Priority/Order under the shared policy, and re-run the test
+(section 5), reconcile priority and row order under the shared policy, and re-run the test
 command rather than trusting that it was run. Fill in whatever is missing yourself
 instead of re-running the item; the code is already written and a re-run risks undoing
 it.
@@ -271,7 +271,7 @@ this marker are not part of the checkpoint delta; only later changes are.
 
 ### Report
 
-- Which item ran, its Effort, Priority and Order from `.local/TODO.md`, and its `implemented_by:` value.
+- Which item ran, its Effort, Priority and queue position from `.local/TODO.md`, and its `implemented_by:` value.
 - Queue changes and the next eligible ready item or preparation step; do not execute it.
 - A 3–5 sentence synopsis of what was done.
 - Review outcome: findings by severity, how many applied, how many dismissed and why,
@@ -313,7 +313,7 @@ This item is set for <model>. The prompt has been written to:
 
 Copy that file into your <model> session. When it finishes:
 - Confirm tests pass.
-- Confirm .local/TODO.md status is updated to done and Priority/Order have been reassessed without retiring the row.
+- Confirm .local/TODO.md status is updated to done and priority and row order have been reassessed without retiring the row.
 - Confirm the plan's implemented_by: names the model you used.
 - Run /todo-checkpoint <id> to validate the DoD.
 ```

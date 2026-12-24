@@ -43,7 +43,7 @@ criteria and the DoD checklist (core and any optional items declared).
 - If the plan file is missing: report it and proceed with core DoD only — flag the missing plan as a WARN.
 
 Also read the repository's conventions file, and note the item `/todo-next` would pick
-next (the eligible `ready` item with the smallest `Order`, excluding this one)
+next (the first eligible `ready` item in the table, excluding this one)
 plus any `planned` or `ready` item
 whose `Prerequisite` cell or spec **Dependencies** cites this ID. This is a provisional list: step 5
 reassesses the queue, and step 6 selects again after retirement.
@@ -391,14 +391,14 @@ past, and the operator does not revisit completed items.
    generated from the spec and plan, so archiving it would store a third copy of content
    that is already in `.local/completed/`.
 
-5. Reassess Priority/Order and blockers across the remaining queue using
+5. Reassess priority, row order and blockers across the remaining queue using
    the shared policy. Move the retired item's own ordering notes to
    `.local/completed/<id>.retired.md` and leave none behind
    ([Live work only](../docs/README.todo-commands.md#live-work-only)).
    Rewrite other items' notes that named it to their current state, from
    verified evidence, for raw/spec'd items too, without promoting their
    statuses. Drop the
-   retired ID from every row's `Prerequisite` cell (`—` when it empties). Renumber rows,
+   retired ID from every row's `Prerequisite` cell (`—` when it empties),
    then recompute the next eligible ready item before fixing ahead (step 6).
 
 6. **Commit the item with `git autocommit`.** This skill explicitly
@@ -441,7 +441,7 @@ sequencing. Those references stay valid: the spec and plan are in `.local/comple
 not gone. Do not rewrite them and do not delete the archived files to tidy up; a
 dangling-looking ID resolves there.
 
-On FAIL, also reassess the failed item's Priority/Order and affected blockers
+On FAIL, also reassess the failed item's priority, position and affected blockers
 under the shared policy. A failure is evidence to assess, not an automatic
 priority escalation; leave dependents blocked and do not execute them.
 
@@ -452,8 +452,8 @@ had nothing to commit. Skip it on FAIL (the item goes back to `/todo-next` and t
 tree is not settled), on a failed commit or one its guard skipped, and when there is
 no target. Say which in the report.
 
-**Targets:** recompute from the reassessed queue: the eligible `ready` item
-with the smallest `Order` after retirement, plus any
+**Targets:** recompute from the reassessed queue: the first eligible `ready` item
+in the table after retirement, plus any
 `planned` or `ready` item whose spec **Dependencies** cites the item just retired.
 
 A plan is written against the tree as it stood at `/todo-plan` time, and `/todo-next`
@@ -538,7 +538,7 @@ verify:
   "not run: <reason>".
 - **Next-item plan corrections** — what step 6 changed and any status it moved, or why
   it was skipped.
-- **Queue assessment** — Priority/Order changes and reasons, resolved or remaining blockers, and the next eligible ready item or preparation step.
+- **Queue assessment** — priority and position changes and reasons, resolved or remaining blockers, and the next eligible ready item or preparation step.
 - **Confirmation that no target item was executed.**
 - **Blockers and residual risks** — anything left for the operator to decide.
 

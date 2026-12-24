@@ -71,8 +71,8 @@ If `.local/TODO.md` does not exist, create it:
 ```markdown
 # TODO
 
-| Order | Priority | ID | Type | Status | Effort | Prerequisite | Summary |
-| --- | --- | --- | --- | --- | --- | --- | --- |
+| Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
 ```
 
 For an older tracker, migrate its columns in place using the shared policy.
@@ -91,10 +91,10 @@ Assess `Type` from the description using the closed set in
 `test`, `docs` or `task`. Judge the kind of change, not the ID prefix. When it
 is unclear, use `task`; `/todo-spec` corrects it.
 
-Insert the row at its assessed queue position, then renumber all Order values:
+Insert the row at its assessed queue position:
 
 ```text
-| <Order> | <P0|P1|P2|P3> | <ID> | <Type> | raw | — | <immediate prerequisite IDs, or —> | <description, truncated to ~80 chars> |
+| <P0|P1|P2|P3> | <ID> | <Type> | raw | — | <immediate prerequisite IDs, or —> | <description, truncated to ~80 chars> |
 ```
 
 `Prerequisite` names only the tracker IDs the description says must be done
@@ -112,7 +112,7 @@ Create the directory if it does not exist.
 
 ### 6 — Report
 
-- State the generated ID, assessed Type, Priority and Order, with the impact/dependency reason.
+- State the generated ID, assessed Type, Priority and queue position, with the impact/dependency reason.
 - Report queue changes and the next eligible ready item or preparation step.
 - Confirm the row was added to `.local/TODO.md`.
 - Suggest next step: `/todo-spec <id>`

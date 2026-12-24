@@ -354,19 +354,19 @@ tracker proves it.
 
 ```bash
 # Status snapshot (before every dispatch): one "ID|Status" line per row,
-# keyed by ID so Order renumbering and summary edits never show as changes.
+# keyed by ID so reordered rows and summary edits never show as changes.
 # Columns are located by header name: a positional $4/$5 reads Type as Status
 # (Type sits between ID and Status), and every check below goes blind.
-awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort > <sp>/todo-status-base.txt
+awk -F'|' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort > <sp>/todo-status-base.txt
 # Duplicate IDs (before and after the dispatch; prints nothing when every ID is unique)
-awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; gsub(/^ +| +$/, "", id); print id}' .local/TODO.md | sort | uniq -d
+awk -F'|' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {id=$c["ID"]; gsub(/^ +| +$/, "", id); print id}' .local/TODO.md | sort | uniq -d
 # Pre-dispatch HEAD (before a checkpoint dispatch)
 git rev-parse HEAD > <sp>/todo-pre-head.txt
 # Status now (after the dispatch)
-awk -F'|' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort
+awk -F'|' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {id=$c["ID"]; st=$c["Status"]; gsub(/^ +| +$/, "", id); gsub(/^ +| +$/, "", st); print id "|" st}' .local/TODO.md | sort
 # Row (matched in the ID column: a plain grep for '| <ID> |' also hits every
 # row whose Prerequisite cell names <ID>)
-awk -F'|' -v id='<ID>' '/^\| Order /{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| [0-9]/ {v=$c["ID"]; gsub(/^ +| +$/, "", v); if (v==id) print}' .local/TODO.md
+awk -F'|' -v id='<ID>' '/^\|.*\| ID \|.*\| Status \|/{for(i=2;i<NF;i++){h=$i; gsub(/^ +| +$/, "", h); c[h]=i}; next} /^\| (P[0-3]|[0-9]+) \|/ {v=$c["ID"]; gsub(/^ +| +$/, "", v); if (v==id) print}' .local/TODO.md
 # Corrections
 grep -n '^## Corrections' .local/todos/<ID>.plan.md
 # Completed files
@@ -391,9 +391,9 @@ a spawn was required, not when the command legitimately skips it.
 
 1. **Select.** Re-read `.local/TODO.md`.
    - If this run has already retired `--max-items` items → stop: limit reached.
-   - Take the eligible `ready` item with the smallest `Order`, using `/todo-next`'s
+   - Take the first eligible `ready` item in the table, using `/todo-next`'s
      own eligibility rules (dependencies satisfied, no external blocker).
-   - None eligible → stop: queue drained. Name the lowest-Order item that is not
+   - None eligible → stop: queue drained. Name the first item that is not
      `ready` and the preparation step it needs, such as `/todo-ready <id>`.
    - Its plan's `model:` is not `haiku`, `sonnet` or `opus` → stop: `/todo-next`
      would write a prompt file for an external model, which needs the operator.

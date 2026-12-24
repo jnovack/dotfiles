@@ -45,9 +45,9 @@ FILES
 
 .local/TODO.md FORMAT
 ──────────────────────
-  | Order | Priority | ID | Type | Status | Effort | Prerequisite | Summary |
-  | --- | --- | --- | --- | --- | --- | --- | --- |
-  | 1 | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | — | Migrate service to RegistryRunner |
+  | Priority | ID | Type | Status | Effort | Prerequisite | Summary |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | P1 | FEAT-REGISTRY-01 | refactor | ready | Medium | — | Migrate service to RegistryRunner |
 
   Prerequisite: immediate (direct, not transitive) prerequisite IDs,
   comma-separated, or —. Tracker IDs only; external blockers stay in
@@ -70,15 +70,15 @@ PRIORITY AND ORDER
 ──────────────────
   Priority: P0 urgent, P1 high, P2 normal (default), P3 low.
   Assess impact and urgency, not effort or status; preserve operator choices.
-  Order: 1..N, matching physical row order. Dependencies precede dependents;
+  Queue order is row order. Dependencies precede dependents;
   independent work follows priority, with stable ties and blocker notes.
-  Every lifecycle update reassesses priority/dependencies and renumbers.
+  Every lifecycle update reassesses priority/dependencies and row order.
   Retirement removes the row and refreshes blockers without promoting items.
   Live work only: notes state the present (no history, no DONE rows);
   finished items move to .local/completed/<ID>.retired.md; another repo's
   work goes to that repo's tracker.
   Full rule: ../docs/README.todo-commands.md#live-work-only
-  /todo-next picks the smallest-Order ready item with satisfied prerequisites.
+  /todo-next picks the first ready item with satisfied prerequisites.
   Explicit IDs override queue position, not readiness or blockers.
   Full shared policy: ../docs/README.todo-commands.md#priority-and-order
 
@@ -140,7 +140,7 @@ COMMANDS
     Next: /todo-next
 
   /todo-next [id]
-    Run the given eligible ready item (or smallest eligible Order if no ID).
+    Run the given eligible ready item (or the first eligible one if no ID).
     Marks it in progress, then spawns a subagent (Claude models)
     or writes .local/<id>.PROMPT.md (non-Claude models). The agent
     reuses existing code before adding, and may edit a file the plan
@@ -165,7 +165,7 @@ COMMANDS
     move to .local/completed/. A PASS or WARN then commits the item
     with git autocommit, unless the tree also holds work that is not
     this item's (blocker) or is already clean (NOTHING TO COMMIT); a
-    FAIL never commits. Reassess/renumber the queue, then repair the next
+    FAIL never commits. Reassess/reorder the queue, then repair the next
     ready item's plan (and dependents') against the tree, without
     running it; a change beyond mechanical fixes drops that item back
     to planned for re-approval.
@@ -174,7 +174,7 @@ COMMANDS
 
   /todo-loop [--max-items N] [--max-fails 2] [--stall-minutes 20] [--check]
     Unattended driver. Runs /todo-next → /todo-checkpoint (which
-    commits) for each eligible ready item in Order, one at a time,
+    commits) for each eligible ready item in table order, one at a time,
     each on a clean committed HEAD. A FAIL retries once on the
     Corrections. Preflight refuses a prompting permission mode
     (run in auto), other scheduled jobs and a foreign dirty tree,

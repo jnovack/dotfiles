@@ -179,7 +179,7 @@ write the confirmed `Type`, and set `Prerequisite` to the immediate tracker IDs
 in the spec's **Dependencies** (`—` if none; see
 [Prerequisite](../docs/README.todo-commands.md#prerequisite)). If the spec
 shows another row depends on this item, update that row's cell too.
-Reassess its Priority and Order using the verified impact and dependencies,
+Reassess its priority and queue position using the verified impact and dependencies,
 then maintain the remaining queue under the shared policy. Correct stale
 blocker notes with evidence; do not promote other items or overwrite explicit
 operator assignments. Migrate older tracker columns in place if needed.
@@ -187,7 +187,7 @@ operator assignments. Migrate older tracker columns in place if needed.
 ### 9 — Report
 
 Confirm the spec was written. State Type (and whether it changed), Effort,
-Priority and Order with their reasons;
+Priority and queue position with their reasons;
 report queue changes and the next eligible ready item or preparation step.
 State what the verification pass found — claims corrected, preconditions added,
 or "clean" — and name anything left as a known risk. Suggest next step:

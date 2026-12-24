@@ -75,8 +75,8 @@ approach, scope, Acceptance Criteria or Constraints.
 Any other unmet prerequisite still blocks. If one is missing, cyclic,
 external, or an item that is not yet `ready` or is ordered after this one,
 retain `planned`, report the blocker, and stop; readiness does not override
-it. Otherwise change `planned` to `ready`, reassess Priority and Order, and
-renumber the queue under the shared policy. Do not promote unrelated items,
+it. Otherwise change `planned` to `ready`, reassess priority, and
+reorder the queue under the shared policy. Do not promote unrelated items,
 and never promote the pending prerequisite itself.
 
 ### 5 — Report
@@ -86,7 +86,7 @@ and never promote the pending prerequisite itself.
 Model:    <model>
 Effort:   <Light|Medium|Heavy>
 Priority: <P0|P1|P2|P3>
-Order:    <N> — <priority/dependency reason>
+Position: <N of M> — <priority/dependency reason>
 Pending:  <prerequisite IDs it waits on, ahead of it in the queue, or "none">
 Overview: <first sentence of plan overview>
 Placement: <N reuse/extend; copies kept: <list, or "none">>

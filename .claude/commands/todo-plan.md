@@ -261,9 +261,9 @@ cannot run in the loop. Never edit settings to make a plan pass. A missing helpe
 ### 6 — Update .local/TODO.md
 
 Change the item's status from `spec'd` to `planned`. When re-planning a `ready`
-item, set `planned` too: the approval was for the old plan. Reassess Priority and
-Order from the concrete plan, dependencies and any newly verified impact.
-Maintain and renumber the queue under the shared policy, preserving explicit
+item, set `planned` too: the approval was for the old plan. Reassess priority and
+queue position from the concrete plan, dependencies and any newly verified impact.
+Maintain the queue under the shared policy, preserving explicit
 operator assignments and all unrelated lifecycle statuses.
 
 Re-check the `Prerequisite` column against the plan. If the Steps depend on
@@ -316,7 +316,7 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 
 ### 7 — Report
 
-- Confirm the plan was written. Report Priority, Order, queue changes and the next eligible ready item or preparation step.
+- Confirm the plan was written. Report Priority, queue position, queue changes and the next eligible ready item or preparation step.
 - State the recommended model and briefly explain why.
 - State the Effort value, and whether the plan revised it from `/todo-spec`'s estimate.
 - List which optional DoD items were included and why.
