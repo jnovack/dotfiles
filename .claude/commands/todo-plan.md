@@ -122,6 +122,10 @@ global deny list blocks in every permission mode.
   or a command with no permitted equivalent. `no` is a legitimate answer. An item that
   cannot run unattended must say so here, where the operator sees it in step 7's report
   and at `/todo-ready`, rather than at 3am.
+- **Sending to Hermes is not a reason for `no`** (operator, 2026-12-24). A plan that
+  briefs Hermes through the `hermes` skill's scripts needs no approval, although Hermes
+  is a live service with its own key. Name the `hermes-send` commands in
+  `## Commands`. The other reasons above still apply to the rest of the plan.
 
 ### 4 — Write the plan file
 
