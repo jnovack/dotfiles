@@ -546,11 +546,13 @@ had ended its turn to wait for a completion notice that never came. So:
   loop's own context holds gates and result lines rather than about 47KB of
   command text plus each item's diffs and reviews. The subagent ends with one
   `LOOP-RESULT` line, and the loop checks every field against the tracker and
-  git before acting; a missing, malformed or contradicted line is a stop.
-  Accepted residual risk: there is no watchdog (the operator's choice on
-  2026-11-11, mirroring `/refactor-loop`), so a nested implementer or reviewer
-  stuck on a permission prompt goes undetected. Auto mode, the preflight mode
-  check and `cron-auto-mode-gate.py` are the guard.
+  git before acting; a missing, malformed or contradicted line is a stop. An
+  item whose work was committed elsewhere and pulled, such as a Hermes sync,
+  passes with nothing to commit, as long as every commit since its baseline is
+  already on the upstream branch. Accepted residual risk: there is no watchdog
+  (the operator's choice on 2026-11-11, mirroring `/refactor-loop`), so a nested
+  implementer or reviewer stuck on a permission prompt goes undetected. Auto
+  mode, the preflight mode check and `cron-auto-mode-gate.py` are the guard.
 - **An item abandoned by an earlier run is recovered, not a stop.** A session
   that hits its usage limit mid-item leaves the row `in progress`. The next run
   checks with `~/.claude/bin/todo-agent-live` that no agent in any session is

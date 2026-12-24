@@ -333,7 +333,7 @@ Then check every field against disk and git before acting on it:
 | `overall=PASS\|WARN` | "Row" prints nothing, and "Completed files" lists both `.local/completed/<ID>.spec.md` and `.local/completed/<ID>.plan.md` |
 | `overall=FAIL` | "Row" reads `in progress`, and "Corrections" finds a `## Corrections` heading in `.local/todos/<ID>.plan.md` |
 | `commit=<sha>` | The claimed value is hexadecimal and "Claimed SHA" resolves it unambiguously to current HEAD; "HEAD parent" equals `<sp>/todo-pre-head.txt`; "Tree" prints nothing |
-| `commit=nothing` | "Baseline" from the archived plan, `<sp>/todo-pre-head.txt` and current HEAD are all equal; "Tree" prints nothing |
+| `commit=nothing` | `<sp>/todo-pre-head.txt` equals current HEAD; "Tree" prints nothing; and the "Baseline" value is hexadecimal (`HEAD` or a branch name would pass vacuously) and equals HEAD or passes "Upstream only" (both commands exit 0 and print nothing) |
 | `commit=skipped\|failed` | None: step 4 stops on it |
 | `commit=n/a` | Only with `overall=FAIL` (the parse rule above) |
 | `demoted=` | Among IDs present in both `<sp>/todo-status-base.txt` and "Status now", those whose status is now `planned` or `spec'd` and differs from the snapshot equal the listed IDs exactly; `none` means that set is empty |
@@ -344,6 +344,14 @@ and is not a demotion, and a `raw` row the review added is new rather than chang
 does not resolve, resolves to an older commit, or whose parent is not the recorded
 pre-dispatch HEAD cannot satisfy a commit claim, so an old commit never passes for a
 new one.
+
+`commit=nothing` does not require the baseline to equal HEAD. `/todo-next` records
+`baseline:` at dispatch, so when the item's work is committed elsewhere and pulled, as
+a Hermes sync is, HEAD moves past it and `nothing` is still correct. Requiring equality
+stopped a run on 2026-12-24 after the checkpoint had passed and retired the item
+(hermes-skills TASK-LONEAST-01). Do not relax this to "HEAD descends from the
+baseline": a commit that is not on the upstream branch may have been made in this
+clone, which the dispatch prompt forbids `/todo-next`, and that must still stop.
 
 PASS and WARN share the retirement check: `/todo-checkpoint` persists no verdict
 beyond the retirement itself, so which of the two it was rests on the dispatch's
@@ -373,6 +381,12 @@ grep -n '^## Corrections' .local/todos/<ID>.plan.md
 ls .local/completed/<ID>.spec.md .local/completed/<ID>.plan.md
 # Baseline (archived plan)
 grep -m 1 '^baseline:' .local/completed/<ID>.plan.md
+# Upstream only (when the baseline is not HEAD): the baseline is in HEAD's
+# history, and every commit after it is already on the upstream branch. Both
+# commands must exit 0 and print nothing; an error, such as no upstream, is a
+# stop. @{u} is the local tracking ref, so never fetch or pull for this.
+git merge-base --is-ancestor <baseline> HEAD
+git rev-list <baseline>..HEAD --not '@{u}'
 # Claimed SHA
 git rev-parse --verify --quiet '<sha>^{commit}'
 # Last commit, tree, HEAD, HEAD parent
@@ -422,13 +436,15 @@ a spawn was required, not when the command legitimately skips it.
      on top of the pre-dispatch HEAD and the tree is clean. Log the reported verdict
      with `git log -1 --format='%h %s'`, reset the FAIL count, count the item as
      retired, and go to step 1, which enforces `--max-items`.
-   - **`overall=PASS|WARN commit=nothing`.** The checks proved the archived
-     `baseline:`, the pre-dispatch HEAD and HEAD are equal and the tree is clean: the
-     item genuinely changed nothing. Log that, reset the FAIL count, count the item
-     as retired, and go to step 1. A moved HEAD, a dirty tree, or a missing or
-     different archived `baseline:` (compare the SHA after the `baseline:` label that
-     "Baseline" prints) has already stopped at the checks: something other than the
-     checkpoint changed the repository, or the item's bookkeeping is wrong.
+   - **`overall=PASS|WARN commit=nothing`.** The checks proved the checkpoint moved
+     nothing, the tree is clean, and the archived `baseline:` (the SHA after the label
+     that "Baseline" prints) is HEAD or trails it only by upstream commits. Log which:
+     `nothing changed`, or `landed upstream` with the SHAs from
+     `git log --format=%h <baseline>..HEAD`. Reset the FAIL count, count the item as
+     retired, and go to step 1. A HEAD that moved during the checkpoint, a dirty tree, a
+     missing or non-hexadecimal `baseline:`, or an unpushed commit after it has already
+     stopped at the checks: something else changed the repository, or the item's
+     bookkeeping is wrong.
    - **`commit=skipped` or `commit=failed`** → stop, even though the checkpoint has
      already retired the item. It skipped fix-ahead, so the next item never runs on
      an uncommitted tree. Never re-dispatch the checkpoint for that absent row.
