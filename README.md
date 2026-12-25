@@ -299,9 +299,13 @@ hostkeys -n swarm            # show what would change, write nothing
 
 Group members come from the SRV record `<name>._tcp.<domain>`, or from numbered
 names (`<name>-01`, `<name>-02`, up to `-20`) when there is none. CNAMEs are
-followed first. Entries are matched by name, short name, IP, any saved name that
-resolves to the group, and the old key itself. A VIP is saved with every
-member's keys so a failover does not bring the warning back.
+followed first. Entries are matched by name, short name, IP, any saved name with
+its own DNS record for the group, and the old key itself. A name that only a
+wildcard record answers for is left alone unless it holds one of those old keys.
+A VIP is saved with every member's keys so a failover does not bring the warning
+back.
+
+Each stage is printed as it runs, with the reason for every removed line.
 
 New keys are trusted as the network offers them, so run it when you expect a
 change. The previous file is kept as `known_hosts.old`. `.zshrc` puts `bin/` on

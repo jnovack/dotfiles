@@ -131,7 +131,38 @@ class GroupRefresh(HostkeysCase):
             self.assertEqual(self.saved(name), every, name)
         self.assertEqual(self.saved("10.0.0.101"), {key("new1")})
 
+    def test_wildcard_only_names_keep_their_own_keys(self):
+        # First real run: cloudkey, nfs and others had no DNS record, *.oz.local
+        # answered with the VIP, and their real keys were replaced by the swarm's.
+        # Their other entries (the IP, holding the same key) went with them.
+        keep = ["cloudkey ssh-ed25519 " + key("cloudkey"),
+                "10.0.0.121 ssh-ed25519 " + key("cloudkey"),
+                "nfs.oz.local ssh-ed25519 " + key("nfs")]
+        self.save(*keep)
+        code, out = self.refresh("swarm")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.text().splitlines()[:3], keep)
+        self.assertEqual(self.saved("cloudkey"), {key("cloudkey")})
+        self.assertIn("only the DNS wildcard answers for them: cloudkey nfs.oz.local", out)
+
+    def test_wildcard_only_name_with_a_swarm_key_is_removed_not_resaved(self):
+        self.save("swarm-master-01 ssh-ed25519 " + key("old1"),
+                  "retired ssh-ed25519 " + key("old1"))
+        code, out = self.refresh("swarm")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.saved("retired"))
+        self.assertIn("retired", out.splitlines()[-1])
+
+    def test_output_gives_the_reason_for_each_removed_line(self):
+        self.save("# note", "swarm-master-01 ssh-ed25519 " + key("old1"),
+                  "10.9.9.9 ssh-ed25519 " + key("old1"))
+        out = self.refresh("-n", "swarm")[1]
+        self.assertRegex(out, r"remove line 2: swarm-master-01 SHA256:\S+ \(is a target\)")
+        self.assertRegex(out, r"remove line 3: 10\.9\.9\.9 SHA256:\S+ \(holds an old key of swarm-master-01\)")
+
     def test_saved_alias_with_an_unknown_old_key_is_found_through_dns(self):
+        # Its CNAME sets it apart from a name only the wildcard answers for.
+        self.net.cname = {"portal.oz.local": "swarm.oz.local"}
         self.save("portal.oz.local ssh-ed25519 %s" % key("ancient"))
         self.refresh("swarm")
         self.assertNotIn(key("ancient"), self.text())
@@ -143,7 +174,7 @@ class GroupRefresh(HostkeysCase):
         code, out = self.refresh("swarm")
         self.assertEqual(code, 0, out)
         self.assertNotIn("10.9.9.9", self.text())
-        self.assertIn("not saved again (no key offered): 10.9.9.9", out)
+        self.assertRegex(out, r"not saved again .*: 10\.9\.9\.9")
 
     def test_hashed_entry_is_removed(self):
         salt = b"0123456789abcdefghij"
@@ -166,9 +197,12 @@ class GroupRefresh(HostkeysCase):
     def test_second_run_changes_nothing(self):
         self.refresh("swarm")
         before = self.text()
+        os.path.exists(self.path + ".old") and os.remove(self.path + ".old")
         code, out = self.refresh("swarm")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.text(), before)
+        # An unneeded write would overwrite the one good backup.
+        self.assertFalse(os.path.exists(self.path + ".old"))
         self.assertNotIn("NEW", out)
 
     def test_group_without_srv_uses_numbered_names(self):

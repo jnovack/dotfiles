@@ -13,9 +13,15 @@ first, and every name along the way is refreshed too.
 
 An entry is removed when any of these ties it to a target:
   - its name, short name or IP (hashed entries included)
-  - it is another saved name that resolves to a target's IP
+  - it is another saved name with its own DNS record for a target's IP
   - it holds a key that was saved for a target, whatever name it is under
 The names it was under are then saved again with the keys offered now.
+
+A name that only a wildcard record (*.domain) answers for is not tied to anything:
+every retired or misspelled name "resolves" that way. It is left alone, unless it
+holds a target's old key; then it is removed and not saved again.
+
+Each stage is printed as it runs, with the reason for every removed line.
 
 A VIP moves between members, so it and its names are saved with the keys of ALL
 members. With only the current holder's key, the next failover would bring the
@@ -51,6 +57,10 @@ MAX_NUMBERED = 20
 
 class HostkeysError(Exception):
     """Stops the run before known_hosts is touched."""
+
+
+def say(text=""):
+    print(text, flush=True)
 
 
 def is_ip(text):
@@ -115,6 +125,7 @@ class Resolver:
     def __init__(self, domains):
         self.domains = domains
         self.cache = {}
+        self.chains = {}
 
     def ips(self, fqdn):
         if is_ip(fqdn):
@@ -125,12 +136,15 @@ class Resolver:
 
     def chain(self, fqdn):
         """The name and every CNAME it leads through, in order."""
+        if fqdn in self.chains:
+            return self.chains[fqdn]
         names = [fqdn]
         while not is_ip(names[-1]):
             target = next((t.rstrip(".").lower() for t in dig(names[-1], "CNAME")), None)
             if not target or target in names:   # end of the chain, or a loop
                 break
             names.append(target)
+        self.chains[fqdn] = names
         return names
 
     def srv(self, fqdn):
@@ -141,12 +155,21 @@ class Resolver:
                    for l in dig("%s._tcp.%s" % (label, domain), "SRV") if len(l.split()) == 4]
         return sorted(t for t in set(targets) if t)
 
-    def wildcard(self, domain):
-        return self.ips("hostkeys-wildcard-probe." + domain)
+    def at_wildcard(self, fqdn):
+        """Does it have the same address the domain's wildcard record gives?"""
+        if is_ip(fqdn):
+            return False
+        ips = self.ips(fqdn)
+        return bool(ips) and ips == self.ips(self.probe(fqdn))
 
     def only_wildcard(self, fqdn):
-        ips = self.ips(fqdn)
-        return bool(ips) and ips == self.wildcard(fqdn.partition(".")[2])
+        """No sign of a record of its own. A CNAME is one, even to that address."""
+        return (self.at_wildcard(fqdn)
+                and self.chain(fqdn)[1:] == self.chain(self.probe(fqdn))[1:])
+
+    @staticmethod
+    def probe(fqdn):
+        return "hostkeys-wildcard-probe." + fqdn.partition(".")[2]
 
     def candidates(self, name):
         """The full names a typed name can mean, in the order ssh tries them."""
@@ -220,23 +243,29 @@ def expand(args, resolver):
         chain = resolver.chain(fqdn)
         members = next((m for m in (resolver.srv(n) or resolver.numbered(n) for n in chain)
                         if m), [])
-        if not members and not is_ip(fqdn) and resolver.only_wildcard(fqdn):
+        say("  %s -> %s" % (" -> ".join(chain), " ".join(sorted(resolver.ips(fqdn))) or "no address"))
+        if not members and resolver.at_wildcard(fqdn):
             # Going on would save the VIP with one member's key.
-            raise HostkeysError("%s has no DNS record of its own, only the *.%s wildcard"
-                                % (arg, fqdn.partition(".")[2]))
+            raise HostkeysError("%s only leads to the *.%s wildcard address; name the group "
+                                "that owns it" % (arg, fqdn.partition(".")[2]))
         add(chain)
         if not members:
+            say("  no SRV record or numbered names: one machine")
             targets.members |= resolver.ips(fqdn)
             continue
+        say("  group of %d:" % len(members))
         member_ips = set()
         for member in members:
             if not resolver.ips(member):
                 raise HostkeysError("%s lists %s, which does not resolve" % (arg, member))
             add(resolver.chain(member))
             member_ips |= resolver.ips(member)
+            say("    %s -> %s" % (member, " ".join(sorted(resolver.ips(member)))))
         targets.members |= member_ips
         targets.shared |= resolver.ips(fqdn) - member_ips
     targets.shared -= targets.members
+    if targets.shared:
+        say("  VIP: %s" % " ".join(sorted(targets.shared)))
     return targets
 
 
@@ -276,7 +305,9 @@ def add_aliases(targets, entries, resolver):
     old to match anything else is still found."""
     def lookup(name):
         fqdn = resolver.qualify(name)
-        return name, resolver.ips(fqdn) if fqdn else frozenset()
+        if not fqdn:
+            return name, frozenset(), False
+        return name, resolver.ips(fqdn), resolver.only_wildcard(fqdn)
 
     local = set()
     for entry in entries:
@@ -288,9 +319,22 @@ def add_aliases(targets, entries, resolver):
             if "." not in host or host.partition(".")[2] in resolver.domains:
                 local.add(host)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for name, ips in pool.map(lookup, sorted(local)):
-            if ips & targets.addrs:
-                targets.names[name] = ips
+        found = list(pool.map(lookup, sorted(local)))
+    wildcard_only = []
+    for name, ips, only_wildcard in found:
+        if not ips & targets.addrs:
+            continue
+        # The wildcard answers for any name at all. Taking that as "this is the
+        # swarm" replaced the real keys of a NAS, a runner and a dozen others.
+        if only_wildcard:
+            wildcard_only.append(name)
+        else:
+            targets.names[name] = ips
+            say("  also refreshing %s -> %s" % (name, " ".join(sorted(ips))))
+    say("  checked %d other local names" % len(found))
+    if wildcard_only:
+        say("  not tied to a target, only the DNS wildcard answers for them: %s"
+            % " ".join(wildcard_only))
 
 
 class Plan:
@@ -307,17 +351,22 @@ def make_plan(entries, targets, resolver):
     plan = Plan()
     tokens = targets.tokens
     owners = {}                 # old key -> target tokens it was saved under
+    say("Matching saved entries")
     for entry in entries:
         for hit in entry.matching(tokens):
             owners.setdefault(entry.blob, set()).add(hit)
 
     unreadable = False          # a hashed name that is not a target's was dropped
     extras = {}                 # other name on a removed line -> those tokens
-    for entry in entries:
+    for number, entry in enumerate(entries, 1):
         if entry.blob is None or entry.blob not in owners:
             plan.kept.append(entry.raw)
             continue
         plan.removed += 1
+        why = ("is a target" if entry.matching(tokens)
+               else "holds an old key of " + " ".join(sorted(owners[entry.blob])))
+        say("  remove line %d: %s %s (%s)" % (
+            number, ",".join(entry.hosts), fingerprint(entry.blob), why))
         plan.old_blobs.add(entry.blob)
         for host in entry.hosts:
             if host.startswith("|1|"):
@@ -326,17 +375,25 @@ def make_plan(entries, targets, resolver):
             elif host.lower() not in tokens:
                 extras.setdefault(host.lower(), set()).update(owners[entry.blob])
 
+    say("  %d to remove, %d kept" % (plan.removed, len(plan.kept)))
+
     extra_ips = {}
     for host in extras:
         fqdn = None
         if re.match(r"^[a-z0-9_.:-]+$", host):
             fqdn = host if is_ip(host) else resolver.qualify(host)
+            if fqdn and resolver.only_wildcard(fqdn):
+                fqdn = None     # nothing says which machine this name means now
         extra_ips[host] = resolver.ips(fqdn) if fqdn else frozenset()
 
     wanted = set(targets.addrs)
     for ips in list(targets.names.values()) + list(extra_ips.values()):
         wanted |= ips
+    say("Fetching keys from %d addresses: %s" % (len(wanted), " ".join(sorted(wanted))))
     plan.keys = scan(wanted)
+    missing = sorted(wanted - set(plan.keys))
+    say("  %d answered%s" % (len(plan.keys),
+                             ", no answer from " + " ".join(missing) if missing else ""))
     plan.silent = sorted(targets.addrs - set(plan.keys))
     if not any(a in plan.keys for a in targets.addrs):
         raise HostkeysError("no target answered on port 22")
@@ -402,7 +459,10 @@ def write(path, lines):
 # --- Output -----------------------------------------------------------------
 
 def fingerprint(blob):
-    digest = hashlib.sha256(base64.b64decode(blob)).digest()
+    try:
+        digest = hashlib.sha256(base64.b64decode(blob)).digest()
+    except ValueError:
+        return "(unreadable key)"
     return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
 
 
@@ -410,12 +470,12 @@ def report(targets, plan):
     for addr in sorted(targets.addrs, key=lambda a: ipaddress.ip_address(a).packed):
         names = sorted(n for n, ips in targets.names.items() if addr in ips)
         vip = "  (VIP: saved with every member's keys)" if addr in targets.shared else ""
-        print("%s  %s%s" % (addr, " ".join(names), vip))
+        say("  %s  %s%s" % (addr, " ".join(names), vip))
         if addr not in plan.keys:
-            print("    NO ANSWER")
+            say("      NO ANSWER")
         for ktype, blob in sorted(plan.keys.get(addr, [])):
             state = "same" if blob in plan.old_blobs else "NEW "
-            print("    %s %-19s %s" % (state, ktype, fingerprint(blob)))
+            say("      %s %-19s %s" % (state, ktype, fingerprint(blob)))
 
 
 def main(argv=None):
@@ -434,21 +494,32 @@ def main(argv=None):
         if os.path.exists(path):
             with open(path, encoding="utf-8", errors="surrogateescape") as fh:
                 entries = [Entry(line) for line in fh.read().splitlines()]
+        say("Read %s: %d lines" % (path, len(entries)))
         resolver = Resolver(search_domains())
+        say("Resolving %s" % " ".join(args.host))
         targets = expand(args.host, resolver)
+        say("Looking for other saved names of these machines")
         add_aliases(targets, entries, resolver)
         plan = make_plan(entries, targets, resolver)
-        if not args.dry_run:
-            write(path, plan.kept + plan.added)
+        say("Keys to save")
+        report(targets, plan)
+        lines = plan.kept + plan.added
+        if args.dry_run:
+            pass
+        elif lines == [e.raw for e in entries]:
+            # Writing would replace the .old backup with a copy of this file.
+            say("\nNothing changed, file left as it is")
+        else:
+            write(path, lines)
+            say("\nWrote %s (previous version: %s.old)" % (path, os.path.realpath(path)))
     except (HostkeysError, OSError) as err:
         print("hostkeys: %s; known_hosts not changed" % err, file=sys.stderr)
         return 2
 
-    report(targets, plan)
-    print("\n%s%d entries removed, %d added" % (
+    print("%s%d entries removed, %d added" % (
         "DRY RUN, nothing written: " if args.dry_run else "", plan.removed, len(plan.added)))
     if plan.lost:
-        print("Removed and not saved again (no key offered): %s" % " ".join(plan.lost))
+        print("Removed and not saved again (no answer, or no DNS record of its own): %s" % " ".join(plan.lost))
     if plan.silent:
         print("Did not answer, run again when up: %s" % " ".join(plan.silent), file=sys.stderr)
         return 1
