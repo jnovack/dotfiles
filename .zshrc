@@ -272,6 +272,10 @@ function code() {
 
 export PATH="$HOME/.local/bin:$PATH"
 
+# Commands this repo ships (hostkeys). ~/.zshrc is a symlink into the checkout,
+# so follow it (:A) to find bin/ wherever the repo was cloned.
+export PATH="$PATH:${${(%):-%x}:A:h}/bin"
+
 _load_ca_bundle() {
     local cert_dir="${HOME}/.certs"
     local bundle="${cert_dir}/.bundle.pem"

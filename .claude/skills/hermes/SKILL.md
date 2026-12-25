@@ -234,6 +234,23 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-25, NFS refusal rounds (TASK-NFSCHECK-01).** A six-step prompt
+  made the same read-only call after each of three changes. Hermes skipped
+  the first of the three, and its reply did not say so. The next round said
+  "make all four calls, do not skip a nas_nfs call", and it made them all.
+  Rule: when a repeated read is evidence, say that none may be skipped, and
+  count the calls in the session's messages.
+
+- **2026-12-25, NAS monitor rounds (FIX-NASWATCH-01).** Round 1 reported
+  27/27 proof scenarios passing while five new checks could never fire:
+  the code looked up wrong SNMP walk suffixes and Hermes's fake returned
+  the same wrong ones. Rule: in a proof prompt, say the fake holds the
+  external system's real data (full OIDs) and derives the response the way
+  the real client does; then run your own proof built that way.
+  - The session that sent round 1 ended without the reply, and a later
+    checkpoint recorded "never sent". Rule: before sending a round again,
+    look for its `.orig` on the host and its session in `/api/sessions`.
+
 - **2026-12-23, synology-mcp tool reload (TASK-DEPLOY-01).** After an MCP
   server gained tools, the operator's refresh showed them in the
   dashboard, but two rounds still got the old list: the gateway is a

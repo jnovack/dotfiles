@@ -285,6 +285,28 @@ inherit a warm cache and never prompt.
 See [docs/gpg-signing-over-ssh.md](docs/gpg-signing-over-ssh.md) for the scripts,
 the `gpg-agent.conf` settings, and the cache-lifetime gotchas.
 
+## SSH Host Keys
+
+After a rebuild changes host keys, `hostkeys` removes every saved key for a host
+or a whole cluster from `~/.ssh/known_hosts` and fetches the current ones:
+
+```sh
+hostkeys swarm               # every member, the VIP and all aliases
+hostkeys kibana              # a CNAME: refreshes the group it points at
+hostkeys elasticsearch-02    # one rebuilt host
+hostkeys -n swarm            # show what would change, write nothing
+```
+
+Group members come from the SRV record `<name>._tcp.<domain>`, or from numbered
+names (`<name>-01`, `<name>-02`, up to `-20`) when there is none. CNAMEs are
+followed first. Entries are matched by name, short name, IP, any saved name that
+resolves to the group, and the old key itself. A VIP is saved with every
+member's keys so a failover does not bring the warning back.
+
+New keys are trusted as the network offers them, so run it when you expect a
+change. The previous file is kept as `known_hosts.old`. `.zshrc` puts `bin/` on
+`PATH`. Run `hostkeys -h` for the matching rules and exit codes.
+
 ## Audit
 
 Use `./audit.sh` on existing machines before syncing. It will review:
