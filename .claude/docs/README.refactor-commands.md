@@ -322,7 +322,7 @@ phases included, since Corrections, operator edits or a handoff's plan repairs c
 failure stops with the checker's `FAIL` lines; the loop never edits a plan to get past its own gate. A missing checker
 also stops it.
 
-When Codex is out of usage (plan limit, quota, credits or a 429 past its retries, classified by
+When Codex is out of usage (plan limit, quota, credits, spend cap or a 429 past its retries, classified by
 `~/.claude/bin/codex-job-status`) and left the tree untouched, the loop fails open instead of stopping: it skips that
 and every later handoff (the checkpoint already reviewed the phase), runs Codex phases with a Sonnet stand-in on the
 same prompt, and files a TODO per unreviewed phase.

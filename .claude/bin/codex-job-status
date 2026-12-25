@@ -9,8 +9,8 @@
 #
 #   ok                      exit 0 and a nonempty last message
 #   unavailable: <line>     nonzero exit and an ERROR: line saying the account
-#                           is out of usage, quota or credits (or rate limited
-#                           past Codex's own retries)
+#                           is out of usage, quota or credits, or at its spend
+#                           cap (or rate limited past Codex's own retries)
 #   failed: <reason>        anything else: missing, empty or malformed exit
 #                           file, other nonzero exit, empty last message
 #
@@ -21,7 +21,7 @@
 # the phase, so the loop fails open on it (skips the handoff review, or runs a
 # Codex phase with a Claude implementer instead). Every other failure still
 # stops, so the match is deliberately narrow: only ERROR: lines, only quota
-# wording Codex itself prints (taken from codex-cli 0.164.0), and only with a
+# wording Codex itself prints (taken from codex-cli 0.164.0 and 0.177.1), and only with a
 # nonzero exit. Widening it would let a real Codex failure be skipped.
 # The caller must still confirm Codex left the working tree unchanged: a run
 # that hit the limit mid-edit is partial work, not "unavailable".
@@ -71,7 +71,11 @@ fi
 #   "Quota exceeded. Check your plan and billing details.",
 #   "…Add credits to continue using Codex.", *_credits_depleted,
 #   usage_limit_reached, and "exceeded retry limit, last status: 429…".
-quota='usage limit|usage_limit_reached|check your plan and billing|add credits to continue|credits_depleted|last status: 429'
+# For a workspace account (codex-cli 0.177.1):
+#   "Your workspace is out of credits. Ask your workspace owner to refill…",
+#   "You hit your spend cap set in your workspace…" and
+#   "You hit your spend cap set by the owner of your workspace…".
+quota='usage limit|usage_limit_reached|check your plan and billing|add credits to continue|workspace is out of credits|hit your spend cap|credits_depleted|last status: 429'
 if [ -r "$out_file" ]; then
 	line=$(grep -F 'ERROR:' "$out_file" | grep -i -E -m 1 "$quota")
 	if [ -n "$line" ]; then

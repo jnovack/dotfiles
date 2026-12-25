@@ -18,6 +18,17 @@ USAGE_LIMIT = (
 )
 QUOTA = "ERROR: Quota exceeded. Check your plan and billing details."
 RETRY_429 = "ERROR: exceeded retry limit, last status: 429 Too Many Requests"
+# Workspace accounts (codex-cli 0.177.1). The refill line is from a real run on
+# 2026-12-24; the others are from the strings in the Codex binary.
+WORKSPACE = (
+    "ERROR: Your workspace is out of credits. Add credits to continue.",
+    "ERROR: Your workspace is out of credits. Ask your workspace owner to refill "
+    "in order to continue.",
+    "ERROR: You hit your spend cap set in your workspace. Increase your spend cap "
+    "to continue.",
+    "ERROR: You hit your spend cap set by the owner of your workspace. Ask an owner "
+    "to increase your spend cap to continue.",
+)
 
 
 class CodexJobStatus(unittest.TestCase):
@@ -64,7 +75,29 @@ class CodexJobStatus(unittest.TestCase):
         self.write("codex-out.txt", RETRY_429 + "\n")
         self.assertEqual(self.run_status()[0], 2)
 
+    def test_exhausted_workspace_is_unavailable(self):
+        self.write("codex-exit.txt", "1\n")
+        for line in WORKSPACE:
+            with self.subTest(line=line):
+                self.write("codex-out.txt", line + "\n" + line + "\n")
+                self.assertEqual(self.run_status(), (2, "unavailable: " + line))
+
     # --- failed: everything else still stops the loop -------------------------
+
+    def test_other_credit_wording_is_failed(self):
+        # A bare "credits" or "spend cap" match would skip a real failure, and
+        # an account without Codex access is not one that has run out.
+        self.write("codex-exit.txt", "1\n")
+        for line in (
+            "ERROR: failed to read docs/credits.md",
+            "ERROR: invalid config: spend cap must be a number",
+            "ERROR: To use Codex with your ChatGPT plan, upgrade to Plus: "
+            "https://chatgpt.com/explore/plus.",
+            *(text.replace("ERROR: ", "reading: ") + "\nERROR: boom" for text in WORKSPACE),
+        ):
+            with self.subTest(line=line):
+                self.write("codex-out.txt", line + "\n")
+                self.assertEqual(self.run_status(), (1, "failed: codex exited 1"))
 
     def test_quota_wording_with_zero_exit_is_not_unavailable(self):
         # A run that finished is judged on its own result, never skipped.

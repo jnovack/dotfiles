@@ -472,7 +472,7 @@ forever; that missing evidence stops the loop.
 
 ### When Codex is out of usage
 
-A Codex account out of usage (plan limit, API quota, credits, or HTTP 429 past
+A Codex account out of usage (plan limit, API quota, credits, spend cap, or HTTP 429 past
 Codex's own retries) says nothing about the phase, and stopping on it wasted the
 rest of an unattended run. The loop fails open on that one case and keeps every
 other Codex failure a stop:
