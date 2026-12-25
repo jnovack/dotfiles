@@ -561,6 +561,10 @@ had ended its turn to wait for a completion notice that never came. So:
   That recovery FAIL does not count toward `--max-fails`. `--stall-minutes`
   (default 20) is how long an agent's transcript must be silent before that
   check counts it as no longer live.
+- **Hermes is the one live service it may use.** An item whose plan names
+  `hermes-send` in `## Commands` runs its Hermes rounds without asking, and pulls
+  the commits Hermes synced with `git pull --ff-only`. The loop prints each prompt
+  and reply. A round or pull that cannot be finished stops the run.
 - Every event is appended to `.local/TODO-LOOP.log`. Every stop names its
   evidence, leaves the tree untouched and sends a notification.
 - **Every plan it will touch passes `plan-loop-check`**, at preflight and again

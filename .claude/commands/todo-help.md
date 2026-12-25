@@ -182,7 +182,8 @@ COMMANDS
     /todo-next and /todo-checkpoint runs in a fresh subagent
     whose result line is checked against the tracker and git.
     Logs to .local/TODO-LOOP.log. Never marks items ready, never
-    pushes.
+    pushes. Uses no live service except Hermes, and only for an item
+    whose plan names hermes-send.
     Run --check first; only READY TO SCHEDULE means it should
     finish unattended. Then fire once via CronCreate.
 

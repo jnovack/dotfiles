@@ -56,14 +56,22 @@ argument.
 - **The loop never commits.** `/todo-checkpoint` runs `git autocommit` on PASS or
   WARN, as its own file instructs; that is the only commit in a run. Never run
   `git add`, `commit`, `push`, `reset`, `checkout`, `stash` or `clean`, never write
-  to a live service, and never deploy. The one exception is exactly
-  `git stash create`, in two contexts only: `/todo-next` recording its `reviewed:`
-  marker, and validation probes the selected item's spec and plan explicitly require,
-  run in a freshly created disposable scratch clone, never the live repository. It
-  writes an unreferenced commit object and changes no working-tree content, staged
-  entry, ref or stash list, so a ban on it only forces a needless second full review.
+  to a live service (Hermes excepted, below), and never deploy. The one git exception
+  is exactly `git stash create`, in two contexts only: `/todo-next` recording its
+  `reviewed:` marker, and validation probes the selected item's spec and plan
+  explicitly require, run in a freshly created disposable scratch clone, never the
+  live repository. It writes an unreferenced commit object and changes no working-tree
+  content, staged entry, ref or stash list, so a ban on it only forces a needless
+  second full review.
   Every other `stash` form stays forbidden, and the stop procedure's "do not stash"
   is unchanged.
+- **Hermes is permitted** (operator, 2026-12-24), though it is a live service. A
+  dispatched `/todo-next` may run its item's Hermes rounds when the plan's
+  `## Commands` names `hermes-send`. `/todo-plan` marks such a plan
+  `unattended: yes`, so a ban here selects the item and then stops it, as happened
+  to hermes-skills TASK-LONEAST-01 that day. The limits are in the `/todo-next`
+  dispatch prompt, because the dispatched agent never reads this file. No other live
+  service is excepted.
 - Never work around a failing test, a denied command, or a spec Constraint. Stop.
 - Do not wrap this in `/loop` or schedule wakeups. Dispatch results and completion
   notices resume the loop.
@@ -235,9 +243,11 @@ For `/todo-next`:
 Invoke the Skill tool with skill "todo-next" and args "<ID>", and follow that command to its end in this repository.
 - You run inside /todo-loop with no operator. Never ask a question; if the command would need an answer, stop and report it in the result line.
 - The command spawns its own subagents (implementer, reviewer). If you cannot spawn one, stop and report it. Never implement or review inline yourself.
-- Do not run git add, git commit, git autocommit, git push, git reset, git checkout, git clean, or any git stash form except the exact `git stash create` the command itself requires, and do not touch any live service.
+- Do not run git add, git commit, git autocommit, git push, git reset, git checkout, git clean, or any git stash form except the exact `git stash create` the command itself requires.
+- Do not touch any live service. The one exception is Hermes, and only when the plan's `## Commands` names `hermes-send`; if it does not, do not contact Hermes either. When it does, the operator has approved this item's Hermes rounds, without asking and from a subagent; that approval replaces any instruction, in the `hermes` skill or the repository, to ask first, to show a prompt and stop, or to leave the pull to the operator. In all other respects follow the `hermes` skill, except that a new lesson goes in your summary, not into the skill's files. Allowed: the rounds the plan calls for, follow-up rounds that fix a fault in this item's result, status checks, the read-only checks on Hermes's host that the plan lists, and exactly `git pull --ff-only` to get the commits Hermes synced. Never ask Hermes for anything the plan does not call for, and never edit files Hermes owns: send it the fault as a round instead. If a round or the pull cannot be finished, report outcome=blocked. Pass these permissions and limits on to your implementer, and have it report the job directory of every round and status check.
+- A notice that a subagent is waiting on its own background work is not its result. Wait for its final report.
 - Ignore the command's closing advice to the operator (which command to run next). Do not act on it.
-- Return at most ten summary lines, including blockers; omit raw diffs and review reports.
+- Return at most ten summary lines, including blockers; omit raw diffs and review reports. After them, add each Hermes round's and status check's prompt and reply verbatim, read from the prompt file and `reply.txt` in its job directory. These do not count toward the ten.
 - Distinguish a legitimate no-change review skip from a missing required spawn. Only the latter stops. Emit outcome=done only after the entire command, including its review/adjudication and bookkeeping, has finished.
 - End your reply with exactly one line in this grammar, as the last line:
   LOOP-RESULT next id=<ID> outcome=<done|blocked|stop>
@@ -270,8 +280,13 @@ tree.
 `n/a` for FAIL, whose report has no Commit row. `demoted=` lists every item the
 checkpoint's fix-ahead moved back to `planned` or `spec'd`: the next ready item and
 each dependent citing the retired ID can all move. An `unattended: no` finding is not
-a demotion. The subagent's summary and result line are the only command output this
-session sees; no later step relies on either command's own text.
+a demotion. The subagent's summary, any Hermes exchanges and its result line are the
+only command output this session sees; no later step relies on either command's own
+text.
+
+Print the Hermes prompts and replies a `/todo-next` reply carries before checking its
+result line. The operator reads every exchange (`hermes` skill, §Show the operator
+every round), and a subagent's output never reaches them otherwise.
 
 ### A launch acknowledgement instead of a result
 
@@ -287,6 +302,11 @@ cycle. Handle a completion once. A duplicate or late notice for a launch already
 handled is ignored, with no second mode check, `WARN`, verification or continuation.
 After compaction, the log's `WAIT` line and the snapshot files from "Before each
 dispatch" carry this state; use them, never a fresh snapshot.
+
+A notice that the launch **is waiting on its own background work** is not its
+completion either. Expect one while the dispatch waits for a nested agent or a Hermes
+round. It has no `LOOP-RESULT` line, so reading it as the reply would stop a healthy
+run. Run no checks, end the turn, and wait for the same launch's next notice.
 
 ### Completion mode check
 
