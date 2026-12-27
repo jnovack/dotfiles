@@ -59,12 +59,14 @@ passing checkpoint removes the row and moves its spec and plan to
 ```markdown
 # TODO
 
-| Order | Priority | ID | Type | Status | Effort | Summary |
+| ID | Priority | Type | Status | Effort | Prerequisite | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | P2 | FIX-SEARCH-01 | bug | raw | — | Return the exact search total |
+| FIX-SEARCH-01 | P2 | bug | raw | — | — | Return the exact search total |
 ```
 
-Read columns by header name. Migrate missing columns in place, preserving IDs,
+Read columns by header name. Row order is the queue; never add an `Order`
+column, and record each item's immediate prerequisite IDs in `Prerequisite`
+(`—` when none). Migrate missing columns in place, preserving IDs,
 summaries, existing priorities, statuses and explicit operator ordering. Never
 clear the tracker to recreate its table. Read it again immediately before a
 write, preserving unrelated changes. Keep `.local/` ignored: if the repository
@@ -96,23 +98,31 @@ assignment when new evidence conflicts with it.
    serial sequence for overlapping changes when needed, without inventing a
    hard dependency. Preserve relative order of cyclic/conflicting items and
    block their dispatch.
-3. Physically arrange rows in that order and number `Order` from 1 to N. Keep
+3. Physically arrange rows in that order; row order is the queue. Keep
    concise `## Ordering notes` naming IDs, priority reasons, explicit overrides,
    dependencies and unresolved blockers. Specs own behavioral requirements.
 4. After every successful lifecycle update, reassess affected priorities and
    the remaining queue. On retirement, resolve blocker notes against archived
-   evidence and renumber. Never promote another item's status just because it
-   moved or became unblocked. Do not restart in-progress work when reordering.
-5. Report the affected item's priority/order, changes and reasons, and the next
-   eligible ready item or lowest-Order preparation step. If unchanged, say the
-   assessment retained the queue. Reassessment does not execute another item.
+   evidence and drop the retired ID from every `Prerequisite` cell. Never
+   promote another item's status just because it moved or became unblocked. Do
+   not restart in-progress work when reordering.
+5. Report the affected item's priority/position, changes and reasons, and the
+   next eligible ready item or first preparation step in table order. If
+   unchanged, say the assessment retained the queue. Reassessment does not
+   execute another item.
 
-Without an ID, `/todo-next` selects the smallest-Order `ready` item whose hard
-dependencies and external prerequisites are verified satisfied. Skip blocked
-ready items and report why; skip `in progress` and `done` rows. Explicit IDs
-override queue position only. A failed-checkpoint retry requires an explicit
-ID, `in progress` status and a plan with `## Corrections`. If nothing is eligible,
-report the blocker or next preparation step without promoting anything.
+Cline's `/todo-next` selects only through `preflight.py --select local`: the
+first `ready` row in table order whose plan says `local: yes` and whose
+prerequisite IDs are retired (absent from the table, with a `.local/completed/`
+file). Preflight reports candidates it skipped for mechanical eligibility
+failures; if the selected item has a remaining external or spec-only blocker,
+stop read-only, name it and have the operator clear it or explicitly request a
+later ID. Do not select another row in that invocation. Default selection
+excludes `in progress` and `done` rows. Keep mechanical selection in preflight.
+Explicit IDs override queue position only. A failed-checkpoint retry requires an
+explicit ID, `in progress` status and a plan with `## Corrections`. If nothing
+is eligible, report the blocker or next preparation step without promoting
+anything.
 
 ## Type, effort and IDs
 
@@ -137,11 +147,12 @@ to at least two digits. Retired IDs are never reused.
 ## Cline execution and verification
 
 Use Cline's active model. New plans use `model: cline` and separately record
-`reasoning: mechanical|standard|complex`. Existing `haiku`, `sonnet`, `opus`,
-`codex` or `gemini` tags are legacy recommendations; show them to the user but
-do not switch providers, invoke another CLI or generate a handoff solely because
-of the tag. An explicit requirement in the plan to use a different executor
-still needs that executor; stop and report it rather than substituting.
+`reasoning: mechanical|standard|complex`. Cline implements only plans whose
+frontmatter says `local: yes` (decided by Claude's `/todo-plan`, flippable at
+`/todo-ready`), and `preflight.py --select local` enforces it. Model tags are
+not advisory for selection; a Claude plan's `model:` names Claude's model and
+does not switch Cline's provider. An explicit requirement for another executor
+still stops and is reported.
 
 Use Cline's actual exposed tools; do not assume Claude's `Skill`, `Agent`,
 `CronCreate`, `PushNotification`, session scratchpad or `~/.claude/bin/` helpers
@@ -167,9 +178,8 @@ Never change permission settings or route around a denial to make a plan pass.
 Stop on a denied command and report exactly what was denied.
 
 Preserve unrelated user work. No reset, checkout, clean, destructive stash,
-staging, commit or push as incidental bookkeeping. Checkpoint has one explicit,
-guarded `git autocommit` instruction; all other skills leave commits to it or
-the operator. Update an existing commit-message handoff to describe the full
-uncommitted set, without AI attribution. Capture concrete deferred work as new
+staging, commit or push as incidental bookkeeping. Checkpoints and commits run
+in Claude; no Cline skill commits. Update an existing commit-message handoff to
+describe the full uncommitted set, without AI attribution. Capture concrete deferred work as new
 raw TODOs when the active command permits it. During todo-spec, report out-of-scope
 findings for a separate capture request instead of modifying unrelated rows.

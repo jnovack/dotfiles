@@ -124,6 +124,8 @@ COMMANDS
     Revise Effort if the steps change the picture. Lists every shell
     command in ## Commands and declares unattended: yes | no — reason,
     checked by ~/.claude/bin/plan-loop-check against deny/ask rules.
+    Also declares local: yes | no — basis (whether Qwen4 in Cline may
+    implement it).
     Then runs a Codex design review. Passed and Claude agrees: bump
     to ready, under /todo-ready's rules. Anything else (Codex
     unavailable, failed, blocked, or Claude disagrees): stays

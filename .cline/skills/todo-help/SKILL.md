@@ -18,9 +18,9 @@ another command.
 raw → spec'd → planned → ready → in progress → done → retired
 ```
 
-Status lives only in `.local/TODO.md`, with Order, Priority, ID, Type, Effort and
-Summary. Active specs/plans live in `.local/todos/`; passing checkpoint moves
-them to `.local/completed/` and removes the row. `done` still needs checkpoint.
+Status lives only in `.local/TODO.md`, with ID, Priority, Type, Status, Effort,
+Prerequisite and Summary; row order is the queue. Active specs/plans live in
+`.local/todos/`; passing checkpoint moves them to `.local/completed/` and removes the row. `done` still needs checkpoint.
 Failed checkpoint returns to `in progress` with plan Corrections for a retry.
 The tracker and handoff files are ignored, per-repository state shared with
 Claude's TODO commands, not a new Cline-only queue.
@@ -34,23 +34,20 @@ Claude's TODO commands, not a new Cline-only queue.
 | `/todo-plan ID` | Write its implementation plan |
 | `/todo-ready ID` | Approve readiness after dependency checks |
 | `/todo-next [ID]` | Implement one eligible item |
-| `/todo-checkpoint ID` | Review, validate and retire passing work |
-| `/todo-loop [OPTIONS]` | Run approved items serially |
+| `/todo-checkpoint ID` | Direct you to Claude and stop, no writes |
+| `/todo-loop` | Direct you to Claude and stop, no writes |
 | `/todo-help` | Display this reference |
-
-Loop options: `--check` (read-only), `--max-items N`, and `--max-fails K`.
-The default failure limit is 2. Checkpoint's guarded commit and fix-ahead
-behavior is specified in its skill; none of these commands bypasses its gates.
 
 Use the repository containing the intended `.local/TODO.md`. An isolated
 Desktop worktree without that ignored directory stops at preflight. Opening
 the original checkout is the simplest way to use its existing queue.
 
 Example: `/todo-add fix search totals capped at 10000`, then use its generated
-ID with spec, plan and ready. `/todo-next` chooses the smallest-Order eligible
-ready item. Explicit IDs do not bypass readiness or prerequisites. Priorities
-are P0 urgent, P1 high, P2 normal/default, P3 low; hard prerequisites precede
-dependents. Effort is Light/Medium/Heavy, independent of reasoning difficulty.
+ID with spec, plan and ready. `/todo-next` takes only `ready` items whose plan
+says `local: yes`, in table order. Explicit IDs do not bypass readiness or
+prerequisites. Priorities are P0 urgent, P1 high, P2 normal/default, P3 low;
+hard prerequisites precede dependents. Effort is Light/Medium/Heavy,
+independent of reasoning difficulty.
 
 ## Cline adaptation
 
@@ -59,19 +56,16 @@ dependents. Effort is Light/Medium/Heavy, independent of reasoning difficulty.
   same skills. The shortcut files live in `~/Documents/Cline/Workflows/`.
   Cline clients with native skill menus can use the names without `.md`.
 - Uses Cline's selected model. New plans record `model: cline` plus reasoning
-  difficulty; legacy Claude/non-Claude tags are recommendations unless the
-  plan explicitly requires another executor. No Claude CLI or helpers needed.
+  difficulty. Claude `model:` tags don't switch Cline's provider; Cline takes
+  only `local: yes` plans. No Claude CLI or helpers needed.
 - Fresh read-only verification agents are used when available and authorized;
-  otherwise direct review is disclosed. Checkpoint reviews the full attributed
-  change set, including untracked files, rather than trusting git snapshots.
-- Checkpoint runs `git autocommit` only when repository rules permit, `.local/`
-  is ignored, the alias is verified and every dirty path belongs to the item.
-  Otherwise it reports the commit blocker and preserves the handoff. Loop
-  stops after a skipped/failed commit. No skill pushes.
-- `/todo-loop --check` is read-only. Unknown Cline approval settings stop
-  unattended execution; the skills never change them. The loop does not
-  schedule jobs, use Claude cron/notifications, infer abandoned-agent liveness,
-  or support Claude's `--stall-minutes` option.
+  otherwise direct review is disclosed. Claude's checkpoint reviews the full
+  attributed change set, including untracked files, rather than trusting git
+  snapshots.
+- Checkpoints and commits run in Claude Code; Cline's `/todo-checkpoint` and
+  `/todo-loop` only say so and stop. No skill pushes.
+- In Cline, run `/todo-next` one item at a time, then check it in Claude with
+  `/todo-checkpoint <ID>`.
 - Invoke in a repository with file-writing capability for tracking changes.
   If Cline's current mode blocks writes, switch to an appropriate mode before
   trying again; the skills do not change mode or permissions themselves.

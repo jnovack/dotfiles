@@ -18,6 +18,14 @@ class PreflightError(ValueError):
     """The requested repository or TODO cannot be established safely."""
 
 
+class NoEligible(PreflightError):
+    """Local selection stopped; carries what was skipped and what blocks."""
+
+    def __init__(self, message, details):
+        super().__init__(message)
+        self.details = details
+
+
 def cells(line):
     return [part.strip() for part in re.split(r"(?<!\\)\|", line.strip())[1:-1]]
 
@@ -58,7 +66,187 @@ def read_rows(text):
     raise PreflightError("No tracker table with ID, Status and Summary columns.")
 
 
-def inspect(root, requested_id=None, allow_missing=False):
+def status_of(row):
+    return row["status"].strip("`").casefold()
+
+
+def plan_frontmatter(path):
+    """Return the plain scalar fields of the plan's opening --- block only.
+
+    Body text quotes `local: yes` as an example, so never scan past the block.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        raise PreflightError("file is missing") from None
+    except (OSError, UnicodeError) as error:
+        raise PreflightError(str(error)) from None
+    if not lines or lines[0].strip() != "---":
+        raise PreflightError("no frontmatter block")
+    fields = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return fields
+        if line[:1].isspace() or line.startswith("#") or ":" not in line:
+            continue
+        key, value = (part.strip() for part in line.split(":", 1))
+        if key == "local" and key in fields:
+            raise PreflightError("duplicate local: field")
+        fields[key] = value
+    raise PreflightError("frontmatter has no closing ---")
+
+
+def local_value(frontmatter):
+    """Only the whole word `yes` opts in; anything unclear means no."""
+    if "local" not in frontmatter:
+        return False, "no field"
+    value = frontmatter["local"].strip()
+    eligible = value[:3].casefold() == "yes" and value[3:4] in ("", " ", "\u2014")
+    return eligible, value
+
+
+def prerequisites(row):
+    cell = row.get("prerequisite", "\u2014").strip()
+    if cell in ("", "\u2014"):
+        return []
+    ids = [part.strip().strip("`").strip() for part in cell.split(",")]
+    # Dropping a bad token would declare that dependency met.
+    if not all(re.fullmatch(r"[A-Za-z]+-[A-Za-z0-9]+-[0-9]+", one) for one in ids):
+        raise PreflightError("malformed Prerequisite cell")
+    return ids
+
+
+def satisfied(repository, rows, todo_id):
+    """Retired means gone from the table and archived; neither alone counts."""
+    wanted = todo_id.casefold()
+    if any(row["id"].casefold() == wanted for row in rows):
+        return False
+    completed = repository / ".local" / "completed"
+    return completed.is_dir() and any(
+        "." in entry.name and entry.name.split(".", 1)[0].casefold() == wanted
+        and entry.is_file()
+        for entry in completed.iterdir()
+    )
+
+
+def implemented_by():
+    """Name the running model mechanically: Cline's prompt does not tell it.
+
+    Reads only globalState.json; the data directory also holds secrets.
+    """
+    override = os.environ.get("CLINE_MODEL_ID")
+    if override:
+        return override
+    directory = os.environ.get("CLINE_DATA_DIR", "").strip()
+    try:
+        data = Path(directory) if directory else Path.home() / ".cline" / "data"
+        state = json.loads((data / "globalState.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError, RuntimeError):
+        return "unknown"
+    if not isinstance(state, dict):
+        return "unknown"
+    provider = state.get("actModeApiProvider")
+    if not isinstance(provider, str) or not provider:
+        return "unknown"
+    key = "actModeApiModelId"
+    for name in state:
+        match = re.fullmatch(r"actMode(.+)ModelId", name)
+        if match and match.group(1).lower() == provider:
+            # An empty provider key must not fall back to a stale generic one.
+            key = name
+            break
+    model = state.get(key)
+    if not isinstance(model, str) or not model:
+        return "unknown"
+    return f"{provider}:{model}"
+
+
+def uncommitted(repository, env):
+    """List changed paths outside .local/, including both ends of a rename."""
+    result = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        cwd=repository, env=env, capture_output=True, check=False,
+    )
+    if result.returncode:
+        raise PreflightError("git status failed; cannot establish a clean start.")
+    records = iter(os.fsdecode(result.stdout).split("\0"))
+    paths = []
+    for record in records:
+        if not record:
+            continue
+        paths.append(record[3:])
+        if "R" in record[:2] or "C" in record[:2]:
+            paths.append(next(records))
+    return [path for path in paths if not path.startswith(".local/")]
+
+
+def skip_reason(repository, rows, row):
+    plan = repository / ".local" / "todos" / f"{row['id']}.plan.md"
+    if not plan.is_file():
+        return "no plan file"
+    try:
+        eligible, value = local_value(plan_frontmatter(plan))
+    except PreflightError as error:
+        return f"plan unreadable: {error}"
+    if not eligible:
+        return f"local: {value}"
+    try:
+        needed = prerequisites(row)
+    except PreflightError as error:
+        return str(error)
+    for todo_id in needed:
+        if not satisfied(repository, rows, todo_id):
+            return f"prerequisite {todo_id} not met"
+    return None
+
+
+def select_local(repository, rows, requested_id=None, env=None):
+    wanted = None if requested_id is None else requested_id.casefold()
+    blockers = [f"{row['id']} is {status_of(row)}" for row in rows
+                if row["id"].casefold() != wanted
+                and status_of(row) in ("done", "in progress")]
+    # A retry of the item's own failed run expects its uncommitted work.
+    retry = any(row["id"].casefold() == wanted and status_of(row) == "in progress"
+                for row in rows)
+    if not retry:
+        blockers += [f"uncommitted change: {path}"
+                     for path in uncommitted(repository, env)]
+    if blockers:
+        return {"selected": None, "skipped": [], "blockers": blockers}
+    skipped = []
+    for row in rows:
+        if wanted is None:
+            if status_of(row) != "ready":
+                continue
+        elif row["id"].casefold() != wanted:
+            continue
+        if status_of(row) not in ("ready", "in progress"):
+            reason = f"status is {status_of(row)}, not ready"
+        else:
+            reason = skip_reason(repository, rows, row)
+        if reason is None:
+            return {"selected": row, "skipped": skipped, "blockers": []}
+        skipped.append({"id": row["id"], "reason": reason})
+    return {"selected": None, "skipped": skipped, "blockers": []}
+
+
+def refusal(selection, requested_id):
+    if selection["blockers"]:
+        return f"Blocked: {selection['blockers'][0]}"
+    skipped = selection["skipped"]
+    if requested_id is None:
+        message = "No ready item is marked local: yes."
+    else:
+        message = f"{requested_id} is not eligible for Cline: {skipped[0]['reason']}."
+    # Only a readable plan's verdict is the operator's to flip.
+    if any(entry["reason"].startswith("local: ") for entry in skipped):
+        message += " To let Qwen4 take it, set local: yes in its plan at /todo-ready."
+    return message
+
+
+def inspect(root, requested_id=None, allow_missing=False, select=None):
+    if select and allow_missing:
+        raise PreflightError("--select cannot be combined with --allow-missing-tracker.")
     cwd = Path(root).resolve(strict=True)
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
     result = subprocess.run(
@@ -92,6 +280,15 @@ def inspect(root, requested_id=None, allow_missing=False):
             raise PreflightError(f"Unknown TODO ID in this tracker: {requested_id}")
         report.update(requested_id=requested_id, selected=matches[0],
                       sidecars=sidecars(repository, matches[0]["id"]))
+    if select == "local":
+        canonical = report["selected"]["id"] if requested_id is not None else None
+        selection = select_local(repository, rows, canonical, env)
+        report.pop("sidecars", None)
+        report.update(selection, implemented_by=implemented_by())
+        if selection["selected"] is None:
+            raise NoEligible(refusal(selection, canonical),
+                             {key: selection[key] for key in ("skipped", "blockers")})
+        report["sidecars"] = sidecars(repository, selection["selected"]["id"])
     return report
 
 
@@ -115,9 +312,14 @@ def main():
     parser.add_argument("--id", help="Explicit TODO ID; a unique case-insensitive match is allowed")
     parser.add_argument("--allow-missing-tracker", action="store_true",
                         help="Read-only initialization check for todo-add only")
+    parser.add_argument("--select", choices=["local"],
+                        help="Select an item Cline may implement (plan says local: yes)")
     args = parser.parse_args()
     try:
-        report = inspect(args.root, args.id, args.allow_missing_tracker)
+        report = inspect(args.root, args.id, args.allow_missing_tracker, args.select)
+    except NoEligible as error:
+        print(json.dumps(dict(ok=False, error=str(error), **error.details)))
+        return 2
     except (PreflightError, OSError, UnicodeError, subprocess.SubprocessError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2

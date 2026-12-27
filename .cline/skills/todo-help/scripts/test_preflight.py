@@ -1,12 +1,18 @@
 """Exercise identity checks without changing a user's repository or tracker."""
 
+import contextlib
 import hashlib
+import io
+import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from preflight import inspect, PreflightError
+from preflight import inspect, main, NoEligible, PreflightError, uncommitted
 
 
 TRACKER = """# TODO
@@ -114,6 +120,224 @@ class PreflightTests(unittest.TestCase):
     def test_non_git_directory_stops(self):
         with self.assertRaisesRegex(PreflightError, "Not a Git worktree"):
             inspect(Path(self.temporary.name), "CI-ACTIONS-01")
+
+
+class SelectLocalTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "repo"
+        self.root.mkdir()
+        subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
+        # Overrides any global ignore, so only the script exempts .local/.
+        (self.root / ".git" / "info").mkdir(exist_ok=True)
+        (self.root / ".git" / "info" / "exclude").write_text("!.local/\n!.local/**\n")
+        self.todos = self.root / ".local" / "todos"
+        self.todos.mkdir(parents=True)
+        self.data = Path(temporary.name) / "cline-data"
+        self.data.mkdir()
+        # Never read the real Cline state.
+        environment = mock.patch.dict(os.environ, {
+            "CLINE_MODEL_ID": "", "CLINE_DATA_DIR": str(self.data)})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def tracker(self, *rows):
+        """Each row is (id, status) or (id, status, prerequisite)."""
+        lines = ["| ID | Priority | Type | Status | Effort | Prerequisite | Summary |",
+                 "| --- | --- | --- | --- | --- | --- | --- |"]
+        for todo_id, status, *needs in rows:
+            needs = needs[0] if needs else "\u2014"
+            lines.append(f"| {todo_id} | P2 | feat | {status} | Light | {needs} | x |")
+        (self.root / ".local" / "TODO.md").write_text("\n".join(lines) + "\n")
+
+    def plan(self, todo_id, local=None):
+        field = "" if local is None else f"local: {local}\n"
+        (self.todos / f"{todo_id}.plan.md").write_text(
+            f"---\nid: {todo_id}\n{field}---\nlocal: yes\n")
+
+    def archive(self, todo_id):
+        completed = self.root / ".local" / "completed"
+        completed.mkdir(exist_ok=True)
+        (completed / f"{todo_id}.plan.md").write_text("done\n")
+
+    def refused(self, requested_id=None):
+        with self.assertRaises(NoEligible) as caught:
+            inspect(self.root, requested_id, select="local")
+        return caught.exception
+
+    def reasons(self, error):
+        return {entry["id"]: entry["reason"] for entry in error.details["skipped"]}
+
+    def test_local_yes_picked_over_earlier_no(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"), ("FEAT-BETA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "no \u2014 opus")
+        self.plan("FEAT-BETA-01", "yes \u2014 haiku")
+        report = inspect(self.root, select="local")
+        self.assertEqual(report["selected"]["id"], "FEAT-BETA-01")
+        self.assertEqual(report["skipped"], [
+            {"id": "FEAT-ALPHA-01", "reason": "local: no \u2014 opus"}])
+        self.assertEqual(report["blockers"], [])
+        self.assertTrue(report["sidecars"]["plan"]["path"].endswith("FEAT-BETA-01.plan.md"))
+
+    def test_missing_field_is_no(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01")
+        self.assertEqual(self.reasons(self.refused()), {"FEAT-ALPHA-01": "local: no field"})
+
+    def test_yesterday_is_not_yes(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "yesterday")
+        self.assertEqual(self.reasons(self.refused()), {"FEAT-ALPHA-01": "local: yesterday"})
+
+    def test_duplicate_local_field_is_unreadable(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "no\nlocal: yes")
+        self.assertIn("duplicate local:", self.reasons(self.refused())["FEAT-ALPHA-01"])
+
+    def test_unmet_prerequisite(self):
+        self.tracker(("FEAT-ALPHA-01", "raw"), ("FEAT-BETA-01", "ready", "FEAT-ALPHA-01"))
+        self.plan("FEAT-BETA-01", "yes")
+        error = self.refused()
+        self.assertEqual(self.reasons(error),
+                         {"FEAT-BETA-01": "prerequisite FEAT-ALPHA-01 not met"})
+        self.assertNotIn("set local: yes", str(error))
+
+    def test_prerequisite_in_table_is_unmet_even_if_archived(self):
+        self.tracker(("FEAT-ALPHA-01", "raw"), ("FEAT-BETA-01", "ready", "FEAT-ALPHA-01"))
+        self.plan("FEAT-BETA-01", "yes")
+        self.archive("FEAT-ALPHA-01")
+        self.assertEqual(self.reasons(self.refused()),
+                         {"FEAT-BETA-01": "prerequisite FEAT-ALPHA-01 not met"})
+
+    def test_prerequisite_satisfied_through_completed(self):
+        self.tracker(("FEAT-BETA-01", "ready", "`FEAT-GONE-01`"))
+        self.plan("FEAT-BETA-01", "yes")
+        self.archive("FEAT-GONE-01")
+        report = inspect(self.root, select="local")
+        self.assertEqual(report["selected"]["id"], "FEAT-BETA-01")
+
+    def test_malformed_prerequisite_is_not_met(self):
+        self.tracker(("FEAT-BETA-01", "ready", "see notes"))
+        self.plan("FEAT-BETA-01", "yes")
+        self.assertEqual(self.reasons(self.refused()),
+                         {"FEAT-BETA-01": "malformed Prerequisite cell"})
+
+    def test_nothing_eligible_reports_every_skip(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"), ("FEAT-BETA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "no \u2014 opus")
+        self.plan("FEAT-BETA-01", "no \u2014 live service")
+        self.assertEqual(set(self.reasons(self.refused())),
+                         {"FEAT-ALPHA-01", "FEAT-BETA-01"})
+
+    def test_missing_and_malformed_plan_are_skipped(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"), ("FEAT-BETA-01", "ready"))
+        (self.todos / "FEAT-BETA-01.plan.md").write_text("---\nlocal: yes\n")
+        reasons = self.reasons(self.refused())
+        self.assertEqual(reasons["FEAT-ALPHA-01"], "no plan file")
+        self.assertTrue(reasons["FEAT-BETA-01"].startswith("plan unreadable: "))
+
+    def test_explicit_id_not_local_stops(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "no \u2014 opus")
+        self.assertIn("set local: yes", str(self.refused("FEAT-ALPHA-01")))
+
+    def test_explicit_id_in_another_state_is_refused(self):
+        self.tracker(("FEAT-ALPHA-01", "planned"))
+        self.plan("FEAT-ALPHA-01", "yes")
+        self.assertEqual(self.reasons(self.refused("FEAT-ALPHA-01")),
+                         {"FEAT-ALPHA-01": "status is planned, not ready"})
+
+    def test_done_row_blocks(self):
+        self.tracker(("FEAT-ALPHA-01", "done"), ("FEAT-BETA-01", "ready"))
+        self.plan("FEAT-BETA-01", "yes")
+        self.assertIn("FEAT-ALPHA-01 is done", self.refused().details["blockers"])
+
+    def test_in_progress_row_blocks(self):
+        self.tracker(("FEAT-ALPHA-01", "in progress"), ("FEAT-BETA-01", "ready"))
+        self.plan("FEAT-BETA-01", "yes")
+        self.assertIn("FEAT-ALPHA-01 is in progress", self.refused().details["blockers"])
+
+    def test_dirty_tree_blocks(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "yes")
+        (self.root / "notes.txt").write_text("x\n")
+        self.assertEqual(self.refused().details["blockers"],
+                         ["uncommitted change: notes.txt"])
+
+    def test_rename_reports_both_paths(self):
+        # A real rename needs a commit, so feed the porcelain -z records.
+        output = b"R  .local/new.md\0old name.txt\0?? .local-notes/x\0 M .local/y\0"
+        completed = subprocess.CompletedProcess([], 0, stdout=output)
+        with mock.patch("preflight.subprocess.run", return_value=completed):
+            self.assertEqual(uncommitted(self.root, {}),
+                             ["old name.txt", ".local-notes/x"])
+
+    def test_failed_git_status_is_not_clean(self):
+        completed = subprocess.CompletedProcess([], 128, stdout=b"")
+        with mock.patch("preflight.subprocess.run", return_value=completed):
+            with self.assertRaisesRegex(PreflightError, "git status failed"):
+                uncommitted(self.root, {})
+
+    def test_retry_of_own_in_progress_row_is_allowed(self):
+        self.tracker(("FEAT-ALPHA-01", "in progress"))
+        self.plan("FEAT-ALPHA-01", "yes")
+        (self.root / "notes.txt").write_text("x\n")
+        report = inspect(self.root, "feat-alpha-01", select="local")
+        self.assertEqual(report["selected"]["id"], "FEAT-ALPHA-01")
+        self.assertEqual(report["blockers"], [])
+
+    def attribution(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "yes")
+        return inspect(self.root, select="local")["implemented_by"]
+
+    def state(self, content):
+        (self.data / "globalState.json").write_text(json.dumps(content))
+
+    def test_implemented_by_env(self):
+        with mock.patch.dict(os.environ, {"CLINE_MODEL_ID": "x"}):
+            self.assertEqual(self.attribution(), "x")
+
+    def test_implemented_by_global_state(self):
+        self.state({"actModeApiProvider": "lmstudio", "actModeApiModelId": "stale",
+                    "actModeLmStudioModelId": "m"})
+        self.assertEqual(self.attribution(), "lmstudio:m")
+
+    def test_implemented_by_unknown(self):
+        self.assertEqual(self.attribution(), "unknown")
+
+    def test_implemented_by_unusable_state_is_unknown(self):
+        for content in [[], {"actModeApiProvider": "lmstudio"},
+                        {"actModeApiProvider": "lmstudio", "actModeApiModelId": "stale",
+                         "actModeLmStudioModelId": ""}]:
+            with self.subTest(content=content):
+                self.state(content)
+                self.assertEqual(self.attribution(), "unknown")
+
+    def test_cli_refusal_prints_skips_and_exits_2(self):
+        # The skill reads these keys from stdout; a traceback would hide them.
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01")
+        output = io.StringIO()
+        argv = ["preflight.py", "--root", str(self.root), "--select", "local"]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+            self.assertEqual(main(), 2)
+        report = json.loads(output.getvalue())
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["blockers"], [])
+        self.assertEqual(report["skipped"],
+                         [{"id": "FEAT-ALPHA-01", "reason": "local: no field"}])
+
+    def test_without_select_report_unchanged(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        report = inspect(self.root)
+        for key in ("implemented_by", "skipped", "blockers"):
+            self.assertNotIn(key, report)
+
+    def test_select_rejects_allow_missing_tracker(self):
+        with self.assertRaisesRegex(PreflightError, "cannot be combined"):
+            inspect(self.root, allow_missing=True, select="local")
 
 
 if __name__ == "__main__":

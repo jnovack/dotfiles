@@ -41,6 +41,7 @@ Check for `.local/todos/<id>.plan.md`.
 Extract from the plan file:
 
 - `model:` field
+- `local:` field (missing → `no`)
 - Overview section (first sentence)
 - `## Placement` section: count the rows that reuse or extend existing code, and list
   every row kept as a copy (a plan written before the section existed has none — report
@@ -92,6 +93,7 @@ Overview: <first sentence of plan overview>
 Placement: <N reuse/extend; copies kept: <list, or "none">>
 Unattended: yes
         or: NO — <each FAIL reason> — /todo-loop will stop before this item
+Local:    <value> — the operator may flip it by editing the plan's local: field
 
 Marked ready. Run /todo-next to execute.
 ```

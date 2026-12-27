@@ -143,6 +143,53 @@ steps are written. For criteria that need a later step or the operator:
 3. Plan only what is left. Never write a "part B", an operator section after the Steps,
    or a DoD box the implementer can't tick.
 
+### 3e — Decide whether Qwen4 may implement it (local:)
+
+Write `local: yes — <basis>` or `local: no — <first failing rule>` in the plan's
+frontmatter; a missing field means `no`. The test is whether the plan can be
+followed without judgment, not the size of the diff.
+
+**Eligibility: every `yes` needs all of these.**
+
+- `unattended: yes`, and `plan-loop-check` passes.
+- The work is planned at `model: haiku`, or is docs-only, or is code editing at
+  most 4 files and about 200 changed lines, tests included. The haiku tag is the
+  strongest signal: 7 of 7 haiku plans Qwen4 ran in Cline passed checkpoint.
+- None of: `model: opus`; live or external services, deploys, credentials, or
+  network or web lookups during the run; new dependencies; delivered changes
+  outside the repo tree; `hermes-send` in `## Commands` (the hermes skill is
+  Claude-only); an open design choice left to the implementer.
+
+Disposable work in `/tmp/<id>/` or other scratch locations is allowed for a
+`yes` plan, mutation copies included; only delivered changes must stay in the
+repo (operator, 2026-12-27).
+
+**Shape rules: a `yes` plan meets all eight.**
+
+1. **The fix is decided.** Steps state the change and name any helper to reuse.
+   Left an open problem, Qwen4 rebuilds what already exists.
+2. **Every edit is anchored.** Each step names the file and exact text, with the
+   replacement given literally or as a `.local/todos/<ID>.patch` applied with
+   `git apply`, hand-edit fallback written out. FEAT-BUILDBOOT-01 and
+   FIX-VWLOCK-01 shipped this way.
+3. **What to read is bounded.** List the files; any over about 800 lines gets
+   line ranges or function names. Whole-file reads overflowed or looped.
+4. **Every check states its pass condition**, and limits suite output to
+   failures where the runner allows. Cases with a verify command passed it.
+5. **New tests come with mutations.** Say what each asserts and which `/tmp/<id>/`
+   mutation must fail it. Qwen4 has written vacuous tests.
+6. **External facts are settled** under "Known, don't research". Qwen4 writes
+   unchecked API forms as fact, or burns turns researching them.
+7. **Stops are mechanical**, tied to a command result, never to time or effort.
+   Qwen4 ignores prose stop rules.
+8. **Literals stand alone**, with no example or aside on the same line. Qwen4
+   copies prompt text literally.
+
+Where the rules don't settle it, decide, and say why in the basis. A `yes` plan
+meets the shape rules in its own Steps and Commands; one that can't is
+`no — <rule>`. Claude's `/todo-next` and `/todo-loop` ignore the field; Cline's
+`/todo-next` takes only `yes`.
+
 ### 4 — Write the plan file
 
 Write `.local/todos/<id>.plan.md`:
@@ -153,6 +200,7 @@ id: <ID>
 model: <haiku|sonnet|opus>
 created: <YYYY-MM-DD>
 unattended: <yes | no — reason>
+local: <yes — basis | no — rule>
 ---
 <!-- Status lives in .local/TODO.md only — never here. -->
 <!-- /todo-next adds `baseline: <sha>` to the frontmatter when it dispatches;
@@ -254,6 +302,11 @@ Give it the plan file, the spec file, and the repo root, with these jobs:
    (Seen 2026-12-23: the planner tested its own patch and skipped this pass, and
    the checkpoint found six defects, five of them entirely the patch's.)
 
+7. **Check the `local:` verdict.** For a `local: yes` plan, report each
+   eligibility rule (step 3e) it breaks and each shape rule its Steps or
+   Commands miss. A miss is fixed in the plan or turns the field to
+   `no — <rule>`.
+
 Tell it that an empty report is an acceptable outcome, that it must not edit any
 file, and that it must not propose a different approach — the approach was
 settled in the spec. Placement is not approach: where code lives is in scope, what
@@ -274,9 +327,11 @@ One verification round. Do not re-spawn over your own corrections.
 
 `PASS` → continue. On a `FAIL` naming a denied or ask-rule command, replace it with a
 permitted equivalent that does the same job and run the check again. If no permitted
-equivalent exists, set `unattended: no — <the command and why>`. The check then fails
-for that reason, which is the honest result: the item is still plannable, but it
-cannot run in the loop. Never edit settings to make a plan pass. A missing helper
+equivalent exists, set `unattended: no — <the command and why>`, and turn a
+`local: yes` into `local: no — unattended`. Neither `plan-loop-check` nor Cline's
+preflight reads `unattended:`, so a stale `yes` would let Cline select the item.
+The check then fails for that reason, which is the honest result: the item is still
+plannable, but it cannot run in the loop. Never edit settings to make a plan pass. A missing helper
 (not executable) is reported in step 7, not skipped silently.
 
 ### 6 — Update .local/TODO.md
@@ -315,8 +370,9 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 
 1. If Codex wrote `ready`, set the row back to `planned` before judging anything. An
    interrupted session then cannot leave an unjudged `ready` for `/todo-loop` to run.
-2. If Codex changed the plan, run step 5b again and re-check the `Prerequisite` and
-   `Effort` columns as in step 6, whatever the outcome. Do not repeat step 5.
+2. If Codex changed the plan, run step 5b again, re-check `local:` against step 3e,
+   and re-check the `Prerequisite` and `Effort` columns as in step 6, whatever the
+   outcome. Do not repeat step 5.
 3. Decide:
    - **No pass** — Codex did not start, was unavailable or out of usage, failed,
      reported a blocker, or left a question the user has not answered. The row stays
@@ -348,6 +404,7 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
   or "clean" — and name anything left as a known risk.
 - State the loop-safety result on its own line: `Unattended: yes`, or
   `Unattended: NO — <reason> — /todo-loop will stop before this item`.
+- State `Local: <value>` on its own line.
 - State the Codex review outcome on its own line, then summarize what Codex changed:
   - `Codex review: passed, Claude agrees — ready`
   - `Codex review: passed, Claude disagrees — planned — <what you disagree with>`

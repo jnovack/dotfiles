@@ -10,47 +10,64 @@ Usage: `/todo-next [ID]`. This skill implements exactly one item.
 ## Establish the target before exploring
 
 Run this read-only check from the session's existing working directory,
-with `--id <ID>` when an ID was given. Do not search for the tracker, spec,
-plan or policy: this check returns their paths.
+with `--id <ID>` appended when an ID was given. Do not search for the tracker,
+spec, plan or policy: this check returns their paths.
+
+```sh
+python3 ~/.cline/skills/todo-help/scripts/preflight.py --select local
+```
+
+It returns the selected row, its `sidecars`, the `skipped` list and
+`implemented_by`; report every skipped row with its reason. A nonzero exit
+(nothing eligible, a non-local explicit ID, another active row, or changes
+outside `.local/`) stops before any write; report the error, `skipped` and
+`blockers`. Do not search other checkouts or session histories. On success,
+read the returned `policy` file and `tracker`. State the root, canonical ID,
+status, exact row summary and `sidecars` paths before any work.
+
+After compaction, re-run the plain form, without `--select local`: by then this
+item's own edits make the tree dirty, and the selection check would stop the run.
 
 ```sh
 python3 ~/.cline/skills/todo-help/scripts/preflight.py --id <ID>
 ```
-
-A nonzero exit stops this invocation. Report its error without searching
-other checkouts or session histories. On success, read the returned `policy`
-file and `tracker`. Without an ID, select the item below, then re-run the
-check with its ID to get its `sidecars` paths. State the root, canonical ID,
-status, exact row summary and `sidecars` paths before any work. After
-compaction, re-run this check with the selected ID.
 
 ## Select and prepare
 
 1. With an ID, require a `ready` row, or `in progress` with `## Corrections`
    for an explicit failed-checkpoint retry. An in-progress item without
    corrections needs `/todo-checkpoint <ID>` and must not be blindly restarted.
-   Without an ID, select the smallest-Order eligible ready item under shared
-   policy. Report skipped blockers. Never promote raw/spec'd/planned items.
+   Without an ID, take the row preflight selected; it is the first `ready` row in
+   table order whose plan says `local: yes` and whose prerequisites are retired.
+   Never promote raw/spec'd/planned items.
 2. Require its spec and plan, verify hard dependencies and external prerequisites
-   now, and read project conventions and the affected files. All failed gates
-   above remain read-only. Expose any explicit executor mismatch before work.
+   now, and read project conventions and the affected files. If any remaining
+   dependency or prerequisite is unmet, stop read-only, naming the selected ID
+   and the exact blocker, and tell the operator to clear it or invoke
+   `/todo-next` with a later ID. Do not re-run selection or choose another item
+   in this invocation. All failed gates above remain read-only, and these gates
+   precede baseline, attribution, tracker and implementation writes. Expose any
+   explicit executor mismatch before work.
 3. Record `git status --porcelain --untracked-files=all` and current diffs to
-   distinguish pre-existing work. Save that entry evidence in
-   `.local/todos/<ID>.entry.md`, including the contents of pre-existing untracked
-   files that overlap this item. Preserve the original entry evidence on retries.
-   Checkpoint must not attribute pre-existing edits to this item just because
-   they share a path. Record current `git rev-parse HEAD` as
+   distinguish pre-existing work. Record current `git rev-parse HEAD` as
    `baseline:` in plan frontmatter only if absent. Preserve an existing baseline
    on retries. If HEAD or an existing baseline cannot be resolved, stop before
    implementation rather than inventing a change boundary.
-4. Mark this item `in progress` and maintain Priority/Order. This state survives
+4. Before implementation, record the initial selection report's
+   `implemented_by` as `implemented_by:` in plan frontmatter. Preserve earlier
+   comma-separated IDs and append a different model only once; retain `unknown`
+   if an earlier attempt used it. Do this even if the attempt later stops before
+   `done`. An identity-only compaction preflight must not overwrite that run's
+   recorded attribution.
+5. Mark this item `in progress` and keep row order as the queue (no `Order`
+   column). Only the selected row's lifecycle changes here. This state survives
    an interruption; do not falsely mark done on a blocked run.
 
 ## Implement and review
 
-Implement with Cline's active model and tools. A plan's legacy Claude model tag
-is advisory as described in shared policy. No external-model prompt handoff is
-needed just to use a non-Claude Cline provider.
+Cline takes only plans whose frontmatter says `local: yes`, decided by Claude's
+`/todo-plan`; the plan's `model:` names Claude's model for the item and does not
+switch Cline's provider.
 
 - Follow spec, plan and any Corrections. Verify what earlier attempts already
   completed; do not undo working code just to replay steps.
@@ -79,6 +96,7 @@ needed just to use a non-Claude Cline provider.
   Update the repository's commit-message handoff if it uses one, retaining
   descriptions of the full uncommitted set.
 
-Report the ID, actual model if known, Effort/Priority/Order, changes, commands
-and results, review independence/findings, placement deviations, TODO IDs and
-blockers. Suggest `/todo-checkpoint <ID>` and stop; do not execute another item.
+Report the ID, actual model if known, Effort/Priority/position, changes,
+commands and results, review independence/findings, placement deviations, TODO
+IDs and blockers. Checkpoints run in Claude, so name `/todo-checkpoint <ID>` in
+Claude Code as the next step, and stop.

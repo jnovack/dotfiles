@@ -432,6 +432,7 @@ a spawn was required, not when the command legitimately skips it.
    - Its plan's `model:` is not `haiku`, `sonnet` or `opus` → stop: `/todo-next`
      would write a prompt file for an external model, which needs the operator.
      The queue is serial, so the loop does not skip past it.
+   - `local:` is ignored here; a `local: yes` item runs on its `model:`.
    - `~/.claude/bin/plan-loop-check .local/todos/<ID>.plan.md` fails → stop, quoting
      every `FAIL` line. Do not repair the plan here: that is `/todo-plan`'s job, or
      the previous checkpoint's fix-ahead. The queue is serial, so the loop does not

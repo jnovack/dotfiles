@@ -85,7 +85,7 @@ committed.
     TODO.md                  <- index table of LIVE work only, machine-maintained
     todos/
       <ID>.spec.md           <- what, why, acceptance criteria
-      <ID>.plan.md           <- how, placement, commands, model tag, unattended, DoD, baseline/reviewed SHAs
+      <ID>.plan.md           <- how, placement, commands, model tag, unattended, local, DoD, baseline/reviewed SHAs
     completed/
       <ID>.spec.md           <- moved here by a passing /todo-checkpoint
       <ID>.plan.md
@@ -378,6 +378,23 @@ FAIL  DOCS-EXAMPLE-03  declared `unattended: no` — needs the staging cluster
 
 Exit 0 when every plan passes, 1 when any fails. The auto-mode classifier can still refuse a command no rule names.
 That cannot be predicted from settings, so the loop's stop rules remain the backstop.
+
+`local:` says whether Qwen4, running in Cline, may implement the plan:
+`yes — <basis>` or `no — <rule>`, and a missing field means `no`. The rules,
+with their reasons, are in [`todo-plan.md`](../commands/todo-plan.md) step 3e:
+
+- Eligibility: `unattended: yes` and a passing `plan-loop-check`; haiku,
+  docs-only, or at most 4 files and about 200 changed lines; no `model: opus`,
+  live or external service, new dependency, delivered change outside the repo,
+  `hermes-send` or open design choice. Disposable work in `/tmp/<id>/` or other
+  scratch locations is allowed; only delivered changes must stay in the repo.
+- Shape: the fix is decided, edits are anchored, reads are bounded, checks state
+  pass conditions, new tests come with mutations, external facts are settled,
+  stops are mechanical and literals stand alone.
+
+Claude's commands ignore the field. Cline's `/todo-next` takes only `yes` items,
+through `preflight.py --select local`. Checkpoints of Cline-implemented items
+run in Claude with a full review, because `implemented_by` is not `claude-*`.
 
 The model recommendation follows this guide:
 

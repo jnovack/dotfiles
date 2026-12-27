@@ -61,6 +61,9 @@ Read the `model:` field from the plan file.
 - **Claude models** (`haiku`, `sonnet`, `opus`): see Claude branch below.
 - **Anything else** (e.g. `codex`, `gemini`): see Non-Claude branch below.
 
+`local:` does not change this. A `local: yes` plan still dispatches its `model:`;
+the field only lets Cline's `/todo-next` take the item too.
+
 ### 4 — Mark the item in progress and record the baseline
 
 Change the item's status in `.local/TODO.md` from `ready` to `in progress` before
