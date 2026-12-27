@@ -449,12 +449,14 @@ Run one Codex job and report its result. Do not interpret or act on what Codex s
 1. Verify the new job directory has no codex-exit.txt, codex-last.txt or codex-out.txt. If any exists, stop without launching. Load Monitor with ToolSearch query "select:Monitor" before launch; if unavailable, stop.
 2. Run this exact line with the Bash tool and run_in_background set to true:
    <command line>
-3. Use Monitor to wait until <job>/codex-exit.txt is nonempty (until test -s <job>/codex-exit.txt; do sleep 15; done). Do not end your turn before then, however long Codex runs. The one exception: if the background command's completion notice arrives and the file is still empty or missing, stop waiting and report that the exit file was never written.
+3. Use Monitor with timeout_ms 1800000 to wait until <job>/codex-exit.txt is nonempty (until test -s <job>/codex-exit.txt; do sleep 15; done). A Monitor expires after at most 30 minutes; if it expires and the file is still empty, arm the same Monitor again, and keep doing so. Do not end your turn before the file is nonempty, however long Codex runs. The one exception: if the background command's completion notice arrives and the file is still empty or missing, stop waiting and report that the exit file was never written. Send no interim reports while waiting.
 4. Reply with: the contents of <job>/codex-exit.txt, the full contents of <job>/codex-last.txt, and every line of <job>/codex-out.txt that contains "ERROR:".
 ```
 
 The `codex-handoff` skill (`.claude/skills/codex-handoff/`) runs attended
-handoffs with this same dispatch prompt; change the two together.
+handoffs with this same dispatch prompt; change the two together. Monitor's
+`timeout_ms` defaults to 5 minutes and is capped at 30, so item 3 sets the cap and
+re-arms on expiry; without both, the runner can stop waiting while Codex still runs.
 
 **The exit file is the evidence.** The subagent's reply is a convenience: a probe on
 2026-11-09 showed a haiku subagent returning before its Monitor wait finished. The
