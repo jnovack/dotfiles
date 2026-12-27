@@ -242,6 +242,19 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-27, homelable key rename (TASK-HLKEY-01).** Two lessons.
+  - Round 1's grep for the old variable's full name missed the skill's
+    probe script, which picked the key by its prefix (`HOMELABLE`). The
+    rename would have left the probe failing with no key. Rule: before a
+    rename round, grep the skill's scripts for every fragment of the old
+    name (prefix, suffix), not only the full name.
+  - The sync round gave the usage line as
+    `~/.hermes/scripts/skills_github_sync.py ...`. The file is mode 664, so
+    it failed with exit 126 and published nothing. Hermes stopped as told.
+    Rule: write it as `python3 ~/.hermes/scripts/skills_github_sync.py`.
+    The same run also published another session's unsynced
+    `technitium-dns` group (`aa5a398`), so review every group it commits.
+
 - **2026-12-26, Uptime Kuma monitor export (LOG-KUMA-01 round 1).** The
   prompt said "from Kuma's own data" without naming a path. Hermes chose
   Kuma's socket.io login with an API key from its environment. It spent 33
