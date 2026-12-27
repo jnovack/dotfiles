@@ -83,7 +83,7 @@ Follow the global Running Codex rule: `codex exec` runs only inside a subagent.
    Run one Codex job and report its result. Do not interpret or act on what Codex says.
    1. Verify <job> has no codex-exit.txt, codex-last.txt or codex-out.txt. If any exists, stop without launching. Load Monitor with ToolSearch query "select:Monitor"; if unavailable, stop.
    2. From <repo>, run this exact line with the Bash tool and run_in_background set to true:
-      codex exec -s workspace-write -o <job>/codex-last.txt '<prompt>' > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
+      codex exec -s workspace-write -o <job>/codex-last.txt '<prompt>' < /dev/null > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
    3. Use Monitor to wait until <job>/codex-exit.txt is nonempty (until test -s <job>/codex-exit.txt; do sleep 15; done). Do not end your turn before then, however long Codex runs. If the background command's completion notice arrives and the file is still empty or missing, stop waiting and report that the exit file was never written.
    4. Reply with: the contents of <job>/codex-exit.txt, the full contents of <job>/codex-last.txt, and every line of <job>/codex-out.txt that contains "ERROR:".
    ```
@@ -91,6 +91,13 @@ Follow the global Running Codex rule: `codex exec` runs only inside a subagent.
    This is the dispatch `/refactor-loop` uses (its §Running Codex). Keep the
    two in step: the Monitor wait exists because a haiku subagent was seen
    returning before Codex finished.
+
+   `< /dev/null` gives Codex an empty stdin that ends at once. Given a prompt
+   argument and a stdin that is not a terminal, `codex exec` appends stdin to
+   the prompt and waits for it to end (`Reading additional input from
+   stdin...`). A background launch can inherit a stdin that never ends, and
+   the run then hangs while reading input. The Step 5 resume line closes
+   stdin the same way.
 
 Wait for the subagent. Start no other work in the tree, since Codex is editing it.
 
@@ -128,11 +135,14 @@ With the answers, resume the same Codex session in a new `<job>` (Step 3, with
 this line in place of the `codex exec` line):
 
 ```text
-codex exec resume -c sandbox_mode="workspace-write" -o <job>/codex-last.txt <session-id> '<answers>. Continue the design review from where you stopped. <noninteractive> <suffix>' > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
+codex exec resume -c sandbox_mode="workspace-write" -o <job>/codex-last.txt <session-id> '<answers>. Continue the design review from where you stopped. <noninteractive> <suffix>' < /dev/null > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
 ```
 
 `<session-id>` is the UUID on the `session id:` line of the earlier job's
 `codex-out.txt` header. `resume`
 has no `-s` flag, so the sandbox is set through `-c`. Never use `--last`: it
 picks the newest session in this directory, which may be a different run.
+The line reads `< /dev/null` as a precaution: `resume` also takes its prompt
+as an argument, though its help does not say whether it appends piped stdin
+as Step 3 describes for `codex exec`.
 Repeat until Codex marks the item `ready` or reports a blocker.

@@ -431,9 +431,15 @@ line starting with bare `codex` (no wrapper, prefix or line continuation), so it
 runs as written. These are command shapes, not blindly substituted shell text:
 
 ```text
-Handoff (step 4):   codex exec -s workspace-write -o <job>/codex-last.txt '<handoff prompt>' > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
+Handoff (step 4):   codex exec -s workspace-write -o <job>/codex-last.txt '<handoff prompt>' < /dev/null > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
 Codex phase (step 6): codex exec -s workspace-write -o <job>/codex-last.txt - < <repo>/.local/CODEX-PROMPT.<kebab>.md > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
 ```
+
+Every line gives Codex a stdin that ends. Given a prompt argument and a stdin that
+is not a terminal, `codex exec` appends stdin to the prompt and waits for it to end
+(`Reading additional input from stdin...`). A background launch can inherit a stdin
+that never ends, so the handoff line reads `< /dev/null`; the step 6 line reads its
+prompt from the file on stdin (`-`).
 
 **Dispatch.** Use the Agent tool with `subagent_type: general-purpose` and
 `model: haiku`, in the foreground, with this prompt (placeholders expanded):
