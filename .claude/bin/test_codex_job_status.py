@@ -115,6 +115,28 @@ class CodexJobStatus(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, "failed: codex exited 1")
 
+    def test_quoted_error_line_is_failed(self):
+        # Codex reading this file prints its WORKSPACE lines indented and in
+        # quotes; only a line that starts with ERROR: is Codex's own error.
+        self.write("codex-exit.txt", "1\n")
+        self.write("codex-out.txt", '    "' + WORKSPACE[0] + '",\n'
+                   "ERROR: stream disconnected before completion\n")
+        self.assertEqual(self.run_status(), (1, "failed: codex exited 1"))
+
+    def test_indented_error_line_is_failed(self):
+        # Indentation alone marks a copy: codex exec prints its errors at
+        # column 0, so leading whitespace must not be skipped.
+        self.write("codex-exit.txt", "1\n")
+        self.write("codex-out.txt", "    " + WORKSPACE[0] + "\n"
+                   "ERROR: stream disconnected before completion\n")
+        self.assertEqual(self.run_status(), (1, "failed: codex exited 1"))
+
+    def test_real_quota_line_after_a_quoted_one_is_unavailable(self):
+        # The reported line is Codex's own, not the quoted copy before it.
+        self.write("codex-exit.txt", "1\n")
+        self.write("codex-out.txt", '    "' + WORKSPACE[0] + '",\n' + WORKSPACE[0] + "\n")
+        self.assertEqual(self.run_status(), (2, "unavailable: " + WORKSPACE[0]))
+
     def test_other_nonzero_exit_is_failed(self):
         self.write("codex-exit.txt", "1\n")
         self.write("codex-out.txt", "ERROR: stream disconnected before completion\n")

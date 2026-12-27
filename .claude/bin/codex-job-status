@@ -8,19 +8,21 @@
 # message) and codex-out.txt (stdout+stderr). One line is printed:
 #
 #   ok                      exit 0 and a nonempty last message
-#   unavailable: <line>     nonzero exit and an ERROR: line saying the account
-#                           is out of usage, quota or credits, or at its spend
-#                           cap (or rate limited past Codex's own retries)
+#   unavailable: <line>     nonzero exit and a line starting ERROR: that says
+#                           the account is out of usage, quota or credits, or
+#                           at its spend cap (or rate limited past Codex's own
+#                           retries)
 #   failed: <reason>        anything else: missing, empty or malformed exit
 #                           file, other nonzero exit, empty last message
 #
 # Exit codes: 0 ok, 1 failed, 2 unavailable, 64 usage.
 #
-# Why: reported 2026-11-11, /refactor-loop stopped dead when Codex ran out of tokens,
-# because every nonzero Codex exit was a stop. Out-of-quota is not a defect in
-# the phase, so the loop fails open on it (skips the handoff review, or runs a
-# Codex phase with a Claude implementer instead). Every other failure still
-# stops, so the match is deliberately narrow: only ERROR: lines, only quota
+# Why: Codex running out of quota is not a defect in the phase, so
+# /refactor-loop fails open on it (skips the handoff review, or runs a Codex
+# phase with a Claude implementer instead) rather than stopping. Every other
+# failure still stops, so the match is deliberately narrow: only lines that start with
+# ERROR:, as codex exec prints its errors (an indented or quoted copy in the
+# log, such as this repo's tests read by Codex, does not count), only quota
 # wording Codex itself prints (taken from codex-cli 0.164.0 and 0.177.1), and only with a
 # nonzero exit. Widening it would let a real Codex failure be skipped.
 # The caller must still confirm Codex left the working tree unchanged: a run
@@ -77,7 +79,7 @@ fi
 #   "You hit your spend cap set by the owner of your workspace…".
 quota='usage limit|usage_limit_reached|check your plan and billing|add credits to continue|workspace is out of credits|hit your spend cap|credits_depleted|last status: 429'
 if [ -r "$out_file" ]; then
-	line=$(grep -F 'ERROR:' "$out_file" | grep -i -E -m 1 "$quota")
+	line=$(grep '^ERROR:' "$out_file" | grep -i -E -m 1 "$quota")
 	if [ -n "$line" ]; then
 		echo "unavailable: $line"
 		exit 2
