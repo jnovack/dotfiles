@@ -16,6 +16,10 @@ passes is the refactor's last, this also retires the refactor — mirroring
 **Never commit, stash, reset, discard, or delete user work**, and never `git checkout` a
 path — the phase's work is normally uncommitted, and the tree often also carries earlier
 phases' uncommitted work and unrelated operator edits. Restore a probe by editing back.
+The one `stash` form allowed is exactly `git stash create`, run by this orchestrator
+(never the report-only reviewer) for validation probes the phase's own requirements
+explicitly list, in a freshly created disposable scratch clone. It never
+touches user work and never creates a live-repository `**Reviewed:**` marker.
 
 ---
 

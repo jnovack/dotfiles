@@ -397,9 +397,10 @@ green, escalate a §Hard Constraint violation rather than silently patching it, 
 adjudication in the Session Log as one row of terse decision lines.
 
 **One review round. Do not re-spawn a reviewer over your own fixes** — every fix is new
-code, so that loop has no terminating condition. `/refactor-checkpoint`'s delta review
-covers what you changed here; two rounds over shrinking surfaces is where the yield
-flattens.
+code, so that loop has no terminating condition. Given a valid marker below,
+`/refactor-checkpoint`'s code review covers only what changes after it, while its tests
+and diff checks still cover the whole phase; two rounds over shrinking surfaces is where
+the yield flattens.
 
 Then record it in the phase header, alongside **Baseline:**, so the checkpoint reviews
 only what changes after this point:
@@ -408,8 +409,26 @@ only what changes after this point:
 **Reviewed:** <sha>
 ```
 
-Use `git rev-parse HEAD` when the tree is clean, `git stash create` when it is dirty, and
-`dirty` if neither is available.
+Pick the SHA in this order. `git stash create` writes an unreferenced commit object
+without touching the tree, index, refs or stash list, and is the one `stash` form this
+command runs:
+
+1. Run `git stash create`. If it succeeds and prints a SHA that
+   `git rev-parse --verify --quiet --end-of-options "<sha>^{commit}"` resolves, use
+   that SHA. Output that does not resolve is a failure, not an empty result.
+2. If it succeeds and prints nothing (clean tree, or only untracked changes), use the
+   SHA from a successful `git rev-parse HEAD`, validated the same way.
+3. If either required command fails, or no valid SHA results, write
+   `**Reviewed:** dirty` and report the reason. A failed snapshot must not fall back to
+   HEAD: the tracked work would still show in `git diff HEAD` and be reviewed again,
+   but the marker would claim a review at a commit that does not contain it. The
+   checkpoint treats `dirty` as invalid and runs a full review.
+
+The snapshot excludes untracked files (`git stash create` has no `--include-untracked`),
+so the checkpoint always reviews the phase's untracked files. When the marker is a valid
+SHA, tracked fixes adjudicated before it are already in that commit, and only later
+tracked edits join those untracked files in the checkpoint delta. A blocked or partial
+result writes no new marker (see above), and a later successful retry records its own.
 
 ### Update the index
 
