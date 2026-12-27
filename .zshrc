@@ -141,6 +141,14 @@ fi
 [[ -f ~/.p10k.local.zsh ]] && source ~/.p10k.local.zsh
 [[ -f ~/.iterm2_shell_integration.zsh ]] && source ~/.iterm2_shell_integration.zsh
 
+# Powerlevel10k runs `unset VSCODE_SHELL_INTEGRATION` when it loads. VS Code's
+# injected script is mid-way through sourcing this file, and returns before
+# installing its command hooks when the variable is gone, so Cline in VS Code
+# can't see commands finish (FIX-VSCSHELL-01). Set it back for injected shells.
+if [[ $TERM_PROGRAM == vscode && $VSCODE_INJECTION == 1 ]]; then
+  VSCODE_SHELL_INTEGRATION=1
+fi
+
 # $TTY, not $(tty): Powerlevel10k instant prompt (top of this file) redirects
 # stdin while zshrc loads, so `tty` prints the literal "not a tty". pinentry-mac
 # ignores GPG_TTY, so the console never notices, but pinentry-curses over SSH
