@@ -21,12 +21,17 @@ FILES = (".zshrc", ".gitconfig", ".p10k.zsh", ".tmux.conf")
 ISOLATED = (
     "CODEX_HOME",
     "DOTFILES_SKILLS_DIR",
+    "DOTFILES_CLINE_SKILLS_DIR",
+    "DOTFILES_CLINE_WORKFLOWS_DIR",
     "DOTFILES_REPO",
     "DOTFILES_STATE_DIR",
     "DOTFILES_LOG_DIR",
     "DOTFILES_ROLE_FILE",
     "DOTFILES_LAST_RUN_LOG",
 )
+CLINE_SKILLS = tuple("todo-" + n for n in (
+    "add", "checkpoint", "help", "loop", "next", "plan", "ready", "spec"))
+CLINE_SHIMS = tuple(n + ".md" for n in CLINE_SKILLS)
 # The fake ln delegates here. Fall back to the POSIX location rather than
 # failing the whole module at import when PATH has no ln.
 REAL_LN = shutil.which("ln") or "/bin/ln"
@@ -327,6 +332,174 @@ class FileLinkCompatibility(SyncCase):
         code, out = self.sync()
         self.assertEqual(code, 0, out)
         self.assertEqual(os.readlink(os.path.join(self.home, ".zshrc")), os.path.join(REPO, ".zshrc"))
+
+
+class ClineLinks(SyncCase):
+    def skill(self, name):
+        return os.path.join(self.home, ".cline", "skills", name)
+
+    def shim(self, name):
+        return os.path.join(self.home, "Documents", "Cline", "Workflows", name)
+
+    def skill_src(self, name):
+        return os.path.join(REPO, ".cline", "skills", name)
+
+    def shim_src(self, name):
+        return os.path.join(REPO, ".cline", "workflows", name)
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    def read(self, path):
+        with open(path) as fh:
+            return fh.read()
+
+    def backups(self):
+        found = []
+        for parent in (".cline", os.path.join("Documents", "Cline")):
+            parent = os.path.join(self.home, parent)
+            if os.path.isdir(parent):
+                found += [os.path.join(parent, n) for n in os.listdir(parent)
+                          if n.startswith("skill-backup.")]
+        return sorted(found)
+
+    def links(self, directory):
+        return {n: os.readlink(os.path.join(directory, n)) for n in os.listdir(directory)
+                if os.path.islink(os.path.join(directory, n))}
+
+    def assert_all_linked(self):
+        self.assertEqual(self.links(os.path.dirname(self.skill("x"))),
+                         {n: self.skill_src(n) for n in CLINE_SKILLS})
+        self.assertEqual(self.links(os.path.dirname(self.shim("x"))),
+                         {n: self.shim_src(n) for n in CLINE_SHIMS})
+
+    def test_fresh_home_links_and_keeps_local_entries(self):
+        local_skill = os.path.join(self.skill("vendor-replies"), "SKILL.md")
+        local_shim = self.shim("mine.md")
+        self.write(local_skill, "local skill")
+        self.write(local_shim, "local shim")
+        code, out = self.sync()
+        self.assertEqual(code, 0, out)
+        self.assert_all_linked()
+        for path, text in ((local_skill, "local skill"), (local_shim, "local shim")):
+            self.assertFalse(os.path.islink(path))
+            self.assertEqual(self.read(path), text)
+
+    def test_second_run_keeps_links_and_makes_no_backup(self):
+        self.assertEqual(self.sync()[0], 0)
+        code, out = self.sync()
+        self.assertEqual(code, 0, out)
+        self.assert_all_linked()
+        self.assertEqual(self.backups(), [])
+
+    def assert_refused(self, targets, out):
+        for target in targets:
+            self.assertIn("Refusing to replace", out)
+            self.assertRegex(out, r"Refusing to replace [^\n]*%s\b" % re.escape(target))
+        self.assertEqual(os.readlink(self.skill("todo-spec")), self.skill_src("todo-spec"))
+        self.assertEqual(os.readlink(self.shim("todo-spec.md")), self.shim_src("todo-spec.md"))
+
+    def test_differing_copies_are_refused_others_continue(self):
+        skill = os.path.join(self.skill("todo-add"), "SKILL.md")
+        shim = self.shim("todo-add.md")
+        self.write(skill, "edited skill")
+        self.write(shim, "edited shim")
+        code, out = self.sync()
+        self.assertNotEqual(code, 0, out)
+        self.assert_refused((self.skill("todo-add"), shim), out)
+        for path, text in ((skill, "edited skill"), (shim, "edited shim")):
+            self.assertFalse(os.path.islink(path))
+            self.assertEqual(self.read(path), text)
+
+    def test_type_mismatches_are_refused(self):
+        skill = self.skill("todo-add")
+        shim = self.shim("todo-add.md")
+        self.write(skill, "a file, not a directory")
+        os.makedirs(shim)
+        code, out = self.sync()
+        self.assertNotEqual(code, 0, out)
+        self.assert_refused((skill, shim), out)
+        self.assertEqual(self.read(skill), "a file, not a directory")
+        self.assertTrue(os.path.isdir(shim) and not os.path.islink(shim))
+        self.assertEqual(os.listdir(shim), [])
+
+    def test_foreign_and_dangling_links_are_refused(self):
+        foreign = os.path.join(self.home, "foreign")
+        os.makedirs(foreign)
+        gone = os.path.join(self.home, "gone")
+        targets = {
+            self.skill("todo-add"): foreign,
+            self.skill("todo-help"): gone,
+            self.shim("todo-add.md"): foreign,
+            self.shim("todo-help.md"): gone,
+        }
+        for link, dest in targets.items():
+            os.makedirs(os.path.dirname(link), exist_ok=True)
+            os.symlink(dest, link)
+        code, out = self.sync()
+        self.assertNotEqual(code, 0, out)
+        self.assert_refused(tuple(targets), out)
+        for link, dest in targets.items():
+            self.assertEqual(os.readlink(link), dest)
+        self.assertEqual(os.listdir(foreign), [])
+
+    def test_identical_shim_is_backed_up_then_linked(self):
+        shim = self.shim("todo-add.md")
+        original = self.read(self.shim_src("todo-add.md"))
+        self.write(shim, original)
+        code, out = self.sync()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.readlink(shim), self.shim_src("todo-add.md"))
+        backups = self.backups()
+        self.assertEqual(len(backups), 1, backups)
+        self.assertEqual(os.path.dirname(backups[0]), os.path.join(self.home, "Documents", "Cline"))
+        saved = os.path.join(backups[0], "todo-add.md")
+        self.assertFalse(os.path.islink(saved))
+        self.assertEqual(self.read(saved), original)
+
+    def test_identical_skill_dir_is_backed_up_then_linked(self):
+        # Guards same_copy's directory branch: if it stopped matching, an
+        # identical copy would be refused instead of preserved and linked.
+        skill = self.skill("todo-add")
+        shutil.copytree(self.skill_src("todo-add"), skill)
+        code, out = self.sync()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.readlink(skill), self.skill_src("todo-add"))
+        backups = self.backups()
+        self.assertEqual(len(backups), 1, backups)
+        self.assertEqual(os.path.dirname(backups[0]), os.path.join(self.home, ".cline"))
+        saved = os.path.join(backups[0], "todo-add", "SKILL.md")
+        self.assertFalse(os.path.islink(os.path.dirname(saved)))
+        self.assertEqual(self.read(saved), self.read(os.path.join(self.skill_src("todo-add"), "SKILL.md")))
+
+    def test_ln_failure_restores_identical_shim(self):
+        shim = self.shim("todo-add.md")
+        original = self.read(self.shim_src("todo-add.md"))
+        self.write(shim, original)
+        bindir, env = self.fake_ln(shim)
+        code, out = self.sync(path_prefix=bindir, extra_env=env)
+        self.assertNotEqual(code, 0, out)
+        self.assertFalse(os.path.islink(shim))
+        self.assertEqual(self.read(shim), original)
+        self.assertNotIn("Linked %s " % shim, out)
+        self.assertEqual(os.readlink(self.shim("todo-spec.md")), self.shim_src("todo-spec.md"))
+
+    def test_checkout_without_cline_creates_no_cline_dirs(self):
+        repo = self.minimal_checkout(omit_dir="none")
+        code, out = self.sync(repo=repo)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.lexists(os.path.join(self.home, ".cline")))
+        self.assertFalse(os.path.lexists(os.path.join(self.home, "Documents")))
+
+    def test_codex_skill_is_linked(self):
+        repo = self.minimal_checkout(omit_dir="none")
+        source = os.path.join(repo, ".codex", "skills", "demo")
+        self.write(os.path.join(source, "SKILL.md"), "demo")
+        code, out = self.sync(repo=repo)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.readlink(os.path.join(self.home, ".codex", "skills", "demo")), source)
 
 
 if __name__ == "__main__":

@@ -233,10 +233,11 @@ result. Design-review questions come back to you, and your answers resume the
 same Codex session.
 
 `sync.sh` also runs `sync-skills.sh`, which links each skill into
-`${CODEX_HOME:-$HOME/.codex}/skills`. It leaves built-in skills and other local
-skills alone. Identical existing copies are backed up outside the skills
-directory before linking; differing copies or other symlinks are left untouched
-and reported for manual reconciliation.
+`${CODEX_HOME:-$HOME/.codex}/skills` (override with `DOTFILES_SKILLS_DIR`). It
+leaves built-in skills and other local skills alone. Identical existing copies
+are backed up outside the skills directory before linking; differing copies or
+other symlinks are left untouched and reported for manual reconciliation. The
+same script links the [Cline TODO port](#cline-todo-port).
 
 After committing and pushing these files, run this on each other machine:
 
@@ -256,6 +257,31 @@ running either sync command, for example:
 ```sh
 DOTFILES_SKILLS_DIR="$HOME/.agents/skills" ./sync-skills.sh
 ```
+
+## Cline TODO Port
+
+The Cline version of the TODO commands is eight skills and eight workflow shims
+(`todo-add`, `todo-checkpoint`, `todo-help`, `todo-loop`, `todo-next`,
+`todo-plan`, `todo-ready` and `todo-spec`). `sync-skills.sh` links each one
+separately:
+
+- `.cline/skills/<name>/` is linked into `~/.cline/skills/`
+  (override: `DOTFILES_CLINE_SKILLS_DIR`).
+- `.cline/workflows/<name>.md` is linked into `~/Documents/Cline/Workflows/`
+  (override: `DOTFILES_CLINE_WORKFLOWS_DIR`).
+
+Other local skills and workflows are left alone. An identical existing copy is
+moved to a `skill-backup.*` directory beside the destination directory, then
+linked. A differing copy, a file where a directory belongs (or the reverse), and
+a foreign or dangling symlink are refused and kept; the other entries still link
+and the script exits nonzero.
+
+The overrides only change where the links go. The skills and shims refer to each
+other under `~/.cline/skills`, as `cat` and `python3` commands so that the shell
+expands `~`.
+
+The originals that this port replaced were moved once, by hand, to
+`~/.cline/todo-port-backup` on the machine that held them.
 
 ## Release Tagging
 
