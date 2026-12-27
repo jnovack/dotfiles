@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Run one `codex exec` job and report its result in a few lines.
+
+Usage: codex-run <job-dir> <prompt-file> [--resume <session-id>]
+
+Run it from the repo root as a background Bash command; the caller is
+notified when it exits and reads what it printed. Waiting costs no tokens.
+A waiting subagent cost more in system prompt than the job's whole report.
+
+<job-dir> must exist and hold no codex-exit.txt, codex-last.txt or
+codex-out.txt: one directory per run, never reused. The script writes those
+three files (the evidence `codex-job-status` reads), then prints:
+
+  job: <job-dir>
+  status: <codex-job-status line>     ok | unavailable: … | failed: …
+  session: <id>                       from the log header, for --resume
+  ERROR: …                            each ERROR: line, at most 5
+  --- last message ---
+  <codex-last.txt>
+
+Exit codes are codex-job-status's: 0 ok, 1 failed, 2 unavailable (out of
+usage, quota or credits); 64 usage.
+
+The prompt always goes on stdin (`-`), for a new run and a resume alike, so
+no prompt text is ever shell-quoted, and Codex's stdin ends with the file.
+Given a prompt argument and an open stdin, `codex exec` appends stdin to the
+prompt and waits for it to end, so a background launch could hang. Both
+runs use the workspace-write sandbox; `resume` has no -s flag and takes it
+through -c. Codex's model comes from ~/.codex/config.toml.
+"""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+BIN = Path(__file__).resolve().parent
+EVIDENCE = ("codex-exit.txt", "codex-last.txt", "codex-out.txt")
+USAGE = "usage: codex-run <job-dir> <prompt-file> [--resume <session-id>]"
+# The header line `codex exec` prints, such as "session id: 0199…".
+SESSION = re.compile(r"^session id:\s*(\S+)", re.IGNORECASE)
+
+
+def say(*lines):
+    for line in lines:
+        print(line, flush=True)
+
+
+def parse(argv):
+    if len(argv) == 2:
+        return Path(argv[0]), Path(argv[1]), None
+    if len(argv) == 4 and argv[2] == "--resume" and argv[3]:
+        return Path(argv[0]), Path(argv[1]), argv[3]
+    return None
+
+
+def command(job, session):
+    last = str(job / "codex-last.txt")
+    if session is None:
+        return ["codex", "exec", "-s", "workspace-write", "-o", last, "-"]
+    # Never --last: it picks the newest session in this directory, which may
+    # be a different run.
+    return ["codex", "exec", "resume", "-c", 'sandbox_mode="workspace-write"',
+            "-o", last, session, "-"]
+
+
+def main(argv):
+    parsed = parse(argv)
+    if parsed is None:
+        say(USAGE)
+        return 64
+    job, prompt, session = parsed
+    if not job.is_dir():
+        say(f"failed: job directory {job} does not exist")
+        return 1
+    stale = [name for name in EVIDENCE if (job / name).exists()]
+    if stale:
+        say(f"failed: job directory {job} is not fresh: {', '.join(stale)}")
+        return 1
+    if not prompt.is_file():
+        say(f"failed: prompt file {prompt} does not exist")
+        return 1
+
+    say(f"job: {job}")
+    with open(prompt, "rb") as stdin, open(job / "codex-out.txt", "wb") as out:
+        try:
+            code = subprocess.run(command(job, session), stdin=stdin, stdout=out,
+                                  stderr=subprocess.STDOUT, check=False).returncode
+        except OSError as error:
+            out.write(f"codex-run: cannot start codex: {error}\n".encode())
+            code = 127
+    (job / "codex-exit.txt").write_text(f"{code}\n")
+
+    status = subprocess.run([str(BIN / "codex-job-status"), str(job)],
+                            capture_output=True, text=True, check=False)
+    say(f"status: {status.stdout.strip() or status.stderr.strip()}")
+    log = (job / "codex-out.txt").read_text(encoding="utf-8", errors="replace")
+    lines = log.splitlines()
+    found = next((m.group(1) for m in map(SESSION.match, lines) if m), None)
+    if found:
+        say(f"session: {found}")
+    say(*[line for line in lines if line.startswith("ERROR:")][:5])
+    last = job / "codex-last.txt"
+    say("--- last message ---")
+    say(last.read_text(encoding="utf-8", errors="replace").rstrip()
+        if last.is_file() else "(none)")
+    return status.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

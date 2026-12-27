@@ -1,13 +1,14 @@
 ---
 name: codex-handoff
-description: Hand a TODO or refactor phase to Codex for its boundary review — $todo-design-review after /todo-plan, $todo-closeout after /todo-checkpoint, $refactor-handoff before /refactor-next — run in a haiku subagent. Use whenever the user mentions Codex in the context of a TODO, a refactor phase or a handoff, for example "hand off to codex", "have codex prep it", "pass to codex", "let codex review it", "send it to codex", "codex closeout". Not for Codex requests unrelated to the todo or refactor workflow.
+description: Hand a TODO or refactor phase to Codex for its boundary review — $todo-design-review after /todo-plan, $todo-closeout after /todo-checkpoint, $refactor-handoff before /refactor-next — run through the `codex-run` script as a background command. Use whenever the user mentions Codex in the context of a TODO, a refactor phase or a handoff, for example "hand off to codex", "have codex prep it", "pass to codex", "let codex review it", "send it to codex", "codex closeout". Not for Codex requests unrelated to the todo or refactor workflow.
 ---
 
 # Codex Handoff
 
 The operator says "hand off to codex" instead of typing a `$skill` prompt. This
 skill picks the Codex skill for the current boundary, builds its prompt, runs it
-in a haiku subagent, verifies the result, and reports. It never commits.
+with `~/.claude/bin/codex-run` as a background command, verifies the result,
+and reports. It never commits.
 
 ## Step 1: Pick the boundary
 
@@ -46,7 +47,8 @@ one question naming the candidates. Do not guess: each Codex skill edits files.
 
 ## Step 2: Build the prompt
 
-One line, shell-quoted. Every prompt ends with the shared suffix.
+One line, written to a file in Step 3, so it needs no shell quoting. Every
+prompt ends with the shared suffix.
 
 ```text
 Prep:     $todo-design-review TODO=<ID> (tracker .local/TODO.md, spec .local/todos/<ID>.spec.md, plan .local/todos/<ID>.plan.md). <noninteractive> <suffix>
@@ -69,49 +71,39 @@ invents the product decision the skill forbids it to invent.
 
 ## Step 3: Run it
 
-Follow the global Running Codex rule: `codex exec` runs only inside a subagent.
+Follow the global Running Codex rule: `codex exec` runs only through
+`~/.claude/bin/codex-run`, as a background Bash command.
 
 1. `mktemp -d "<scratchpad>/codex.XXXXXX"` gives `<job>`, a fresh directory
    per run (`.local/` if the session lists no scratchpad; never `/tmp`).
 2. Snapshot `git status --porcelain` and `git diff --stat`. For prep, also copy
    the tracker, spec and plan into `<job>/before/`: `.local/` is gitignored, so
    git shows none of Codex's edits to them.
-3. Dispatch the Agent tool, `subagent_type: general-purpose`, `model: haiku`,
-   in the foreground, with this prompt (placeholders expanded):
+3. Write the Step 2 prompt to `<job>/prompt.txt` with the Write tool.
+4. From `<repo>`, run this as a Bash command with `run_in_background` set to
+   true:
 
-   ```text
-   Run one Codex job and report its result. Do not interpret or act on what Codex says.
-   1. Verify <job> has no codex-exit.txt, codex-last.txt or codex-out.txt. If any exists, stop without launching. Load Monitor with ToolSearch query "select:Monitor"; if unavailable, stop.
-   2. From <repo>, run this exact line with the Bash tool and run_in_background set to true:
-      codex exec -s workspace-write -o <job>/codex-last.txt '<prompt>' < /dev/null > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
-   3. Use Monitor with timeout_ms 1800000 to wait until <job>/codex-exit.txt is nonempty (until test -s <job>/codex-exit.txt; do sleep 15; done). A Monitor expires after at most 30 minutes; if it expires and the file is still empty, arm the same Monitor again, and keep doing so. Do not end your turn before the file is nonempty, however long Codex runs. If the background command's completion notice arrives and the file is still empty or missing, stop waiting and report that the exit file was never written. Send no interim reports while waiting.
-   4. Reply with: the contents of <job>/codex-exit.txt, the full contents of <job>/codex-last.txt, and every line of <job>/codex-out.txt that contains "ERROR:".
+   ```bash
+   ~/.claude/bin/codex-run <job> <job>/prompt.txt
    ```
 
-   This is the dispatch `/refactor-loop` uses (its §Running Codex). Keep the
-   two in step: the Monitor wait exists because a haiku subagent was seen
-   returning before Codex finished. Monitor's `timeout_ms` defaults to 5
-   minutes and is capped at 30, so the wait sets the cap and re-arms on
-   expiry; without both, the runner can stop waiting while Codex still runs.
+   `codex-run` feeds the prompt to Codex on stdin, writes the job's evidence
+   files and prints the result in a few lines. Its header describes the
+   output.
 
-   `< /dev/null` gives Codex an empty stdin that ends at once. Given a prompt
-   argument and a stdin that is not a terminal, `codex exec` appends stdin to
-   the prompt and waits for it to end (`Reading additional input from
-   stdin...`). A background launch can inherit a stdin that never ends, and
-   the run then hangs while reading input. The Step 5 resume line closes
-   stdin the same way.
-
-Wait for the subagent. Start no other work in the tree, since Codex is editing it.
+Wait for the completion notice. Do not poll, tail the output or arm a
+Monitor: the notice arrives when Codex exits. Start no other work in the
+tree, since Codex is editing it.
 
 ## Step 4: Verify and report
 
-The subagent's reply is a convenience; the job files are the evidence.
-
-1. Run `~/.claude/bin/codex-job-status <job>`. `failed: …` → report it and stop.
-   `unavailable: …` → Codex is out of usage: say so, and that nothing was
-   reviewed. A missing exit file means Codex may still be live: report `<job>`
-   and start nothing over it.
-2. Read `<job>/codex-last.txt` yourself, and diff `git status --porcelain` and
+1. Read `codex-run`'s `status:` line (exit code 0 ok, 1 failed, 2
+   unavailable). `failed: …` → report it and stop. `unavailable: …` → Codex
+   is out of usage: say so, and that nothing was reviewed. Output with a
+   `job:` line but no `status:` line means the script was stopped while Codex
+   ran, and Codex may still be live: report `<job>` and start nothing over it.
+2. Read Codex's last message, printed after `--- last message ---`, and diff
+   `git status --porcelain` and
    `git diff --stat` against the snapshot. For prep, also diff the three files
    against `<job>/before/`; after a resume (Step 5), use the first job's copies,
    so the diff covers every round.
@@ -133,18 +125,18 @@ with Codex's recommendation for each. Use AskUserQuestion when there are four
 or fewer and each has a few distinct options; otherwise list them in text. Do
 not answer them yourself.
 
-With the answers, resume the same Codex session in a new `<job>` (Step 3, with
-this line in place of the `codex exec` line):
+With the answers, resume the same Codex session in a new `<job>` (Step 3).
+Write this prompt to `<job>/prompt.txt`:
 
 ```text
-codex exec resume -c sandbox_mode="workspace-write" -o <job>/codex-last.txt <session-id> '<answers>. Continue the design review from where you stopped. <noninteractive> <suffix>' < /dev/null > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
+<answers>. Continue the design review from where you stopped. <noninteractive> <suffix>
 ```
 
-`<session-id>` is the UUID on the `session id:` line of the earlier job's
-`codex-out.txt` header. `resume`
-has no `-s` flag, so the sandbox is set through `-c`. Never use `--last`: it
-picks the newest session in this directory, which may be a different run.
-The line reads `< /dev/null` as a precaution: `resume` also takes its prompt
-as an argument, though its help does not say whether it appends piped stdin
-as Step 3 describes for `codex exec`.
-Repeat until Codex marks the item `ready` or reports a blocker.
+Then run this in place of the Step 3 command:
+
+```bash
+~/.claude/bin/codex-run <job> <job>/prompt.txt --resume <session-id>
+```
+
+`<session-id>` is the `session:` line of the earlier run's output (the UUID
+on the `session id:` line of its `codex-out.txt`). Repeat until Codex marks the item `ready` or reports a blocker.

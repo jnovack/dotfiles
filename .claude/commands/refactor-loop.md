@@ -302,10 +302,10 @@ required, not when the command legitimately skips it.
    Snapshot `git status --porcelain`, `git diff --stat` and, unless the refactor
    retired, `grep '^\*\*Unattended:\*\*' .local/REFACTOR.<kebab>.md` (keep the
    output in context), then run the handoff per §Running Codex (Handoff line), with
-   `<handoff prompt>` = `'$refactor-handoff PHASE=<PHASE> NEXT_PHASE=<PHASE+1>
+   `<handoff prompt>` = `$refactor-handoff PHASE=<PHASE> NEXT_PHASE=<PHASE+1>
    refactor=<kebab> (tracking file <tracking file>). Run unattended; do
    not ask questions, do not change any phase's **Unattended:** field, and do not
-   run git add/commit/push or any live service.'`,
+   run git add/commit/push or any live service.`,
    where `<tracking file>` is `.local/REFACTOR.<kebab>.md`, or the archive path above
    after a retirement.
    `<sp>` is the session scratchpad directory from the system prompt (`.local/` if
@@ -313,15 +313,16 @@ required, not when the command legitimately skips it.
    directory under it, per §Running Codex.
 
    Omit `NEXT_PHASE=…` when `PHASE` equals `--through` or is the final phase. Wait
-   for the subagent; start nothing else meanwhile, because Codex is editing the
-   working tree.
+   for the completion notice; start nothing else meanwhile, because Codex is
+   editing the working tree.
 
 5. **Verify, then commit.** Codex's summary is a claim, not evidence.
-   - Classify the job yourself per §Running Codex (`codex-job-status <job>`).
+   - Classify the job per §Running Codex (`codex-run`'s `status:` line).
      `failed` → stop. `unavailable` → §When Codex is out of usage, which skips the
-     next bullet. `ok` → inspect ERROR lines and blockers; never accept only the
-     subagent's claim. When the handoff was skipped, skip this bullet and the next.
-   - Read `<job>/codex-last.txt`. A reported blocker, or a phase-gate refusal → stop.
+     next bullet. `ok` → inspect ERROR lines and blockers; never accept only
+     Codex's claim. When the handoff was skipped, skip this bullet and the next.
+   - Read Codex's last message (`codex-run` prints it). A reported blocker, or a
+     phase-gate refusal → stop.
    - Compare `git status --porcelain` and `git diff --stat` with the snapshot. Every
      file Codex changed must belong to `PHASE` (its **Files to modify**, its tests
      and docs, or a recorded `placement:` edit). The next phase's Phase Map row must
@@ -349,7 +350,7 @@ required, not when the command legitimately skips it.
    every `/refactor-next`). For a Claude-model execution, apply its return checks and
    then go to step 2. If the phase's Model is `Codex`, `/refactor-next` writes
    `.local/CODEX-PROMPT.<kebab>.md` instead
-   of spawning an agent: this session launches the Codex subagent itself per
+   of spawning an agent: this session launches Codex itself per
    §Running Codex (Codex phase line), or the Claude stand-in when Codex is out of
    usage (§When Codex is out of usage); the dispatch subagent never runs Codex. Take a new
    pre-launch snapshot of `git status --porcelain`, `git diff --stat` and the
@@ -360,7 +361,7 @@ required, not when the command legitimately skips it.
    check belongs to the handoff only: it must not reject the executed phase
    becoming `Complete`. Writing the prompt file is not phase
    execution: also run the §Around every `/refactor-next` return check after the
-   Codex subagent returns and its current-job exit file is valid, before going to
+   Codex job's `codex-run` exits and its current-job exit file is valid, before going to
    step 2 or any commit, with the retained prompt-dispatch `BASE`. Those checks, and the
    `next … outcome=complete` disk requirements, use the `BASE` recorded before the
    dispatch, so the Codex run must append a fresh `Complete` row for the phase.
@@ -408,75 +409,47 @@ wrapped by these checks.
 
 ### Running Codex
 
-The global Running Codex rule (`~/.claude/CLAUDE.md`) runs every `codex exec` inside
-a subagent, so the UI counts it as an agent instead of showing an idle "0 agents"
-session. Steps 4 and 6 launch Codex only this way, never as Bash in this session.
+The global Running Codex rule (`~/.claude/CLAUDE.md`) runs every `codex exec`
+through `~/.claude/bin/codex-run`, as a Bash command with `run_in_background` set to
+true. This session waits for the completion notice, which costs nothing; it never
+polls, tails the output or arms a Monitor. Steps 4 and 6 launch Codex only this way.
 
 **Prepare each job in the orchestrator.** Take `<sp>`, the session scratchpad root
 as step 4 defines it (`.local/` fallback, never `/tmp`), create a unique child with
 `mktemp -d "<sp>/codex.XXXXXX"` and keep that absolute path as `<job>` for this
 job. Never rebind `<sp>` itself: §Dispatching checkpoint and next keeps the Session
 Log baseline at `<sp>/session-log-base.<kebab>.txt`, and step 6 reads it back after
-the Codex job. Stop before dispatch if the creation fails. No previous run may still
+the Codex job. Stop before launch if the creation fails. No previous run may still
 be live. Never reuse an earlier directory, even after a successful job. Snapshot
 `git status --porcelain` and `git diff --stat` immediately before **each** launch,
 step 6 included.
 
-**Command lines.** Expand the placeholders with shell quoting, including paths and
-prompt text containing spaces or apostrophes; JSON encoding is not shell quoting.
-Use the repository root as cwd and an absolute input-prompt path at step 6 (`<repo>`
-is the repository root). After a retirement, the step 4 handoff prompt names the
-archive path, not the missing live tracking file. Each expanded line is a single
-line starting with bare `codex` (no wrapper, prefix or line continuation), so it
-runs as written. These are command shapes, not blindly substituted shell text:
+**Command lines.** Run from the repository root (`<repo>`), with shell quoting on
+any path that holds spaces or apostrophes. For step 4, first write the handoff
+prompt to `<job>/prompt.txt` with the Write tool. After a retirement, that prompt
+names the archive path, not the missing live tracking file.
 
 ```text
-Handoff (step 4):   codex exec -s workspace-write -o <job>/codex-last.txt '<handoff prompt>' < /dev/null > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
-Codex phase (step 6): codex exec -s workspace-write -o <job>/codex-last.txt - < <repo>/.local/CODEX-PROMPT.<kebab>.md > <job>/codex-out.txt 2>&1; echo $? > <job>/codex-exit.txt
+Handoff (step 4):     ~/.claude/bin/codex-run <job> <job>/prompt.txt
+Codex phase (step 6): ~/.claude/bin/codex-run <job> <repo>/.local/CODEX-PROMPT.<kebab>.md
 ```
 
-Every line gives Codex a stdin that ends. Given a prompt argument and a stdin that
-is not a terminal, `codex exec` appends stdin to the prompt and waits for it to end
-(`Reading additional input from stdin...`). A background launch can inherit a stdin
-that never ends, so the handoff line reads `< /dev/null`; the step 6 line reads its
-prompt from the file on stdin (`-`).
+`codex-run` gives Codex the prompt file on stdin (`-`), so no prompt text is
+shell-quoted and Codex's stdin always ends. Its header documents the command it
+runs.
 
-**Dispatch.** Use the Agent tool with `subagent_type: general-purpose` and
-`model: haiku`, in the foreground, with this prompt (placeholders expanded):
-
-```text
-Run one Codex job and report its result. Do not interpret or act on what Codex says.
-1. Verify the new job directory has no codex-exit.txt, codex-last.txt or codex-out.txt. If any exists, stop without launching. Load Monitor with ToolSearch query "select:Monitor" before launch; if unavailable, stop.
-2. Run this exact line with the Bash tool and run_in_background set to true:
-   <command line>
-3. Use Monitor with timeout_ms 1800000 to wait until <job>/codex-exit.txt is nonempty (until test -s <job>/codex-exit.txt; do sleep 15; done). A Monitor expires after at most 30 minutes; if it expires and the file is still empty, arm the same Monitor again, and keep doing so. Do not end your turn before the file is nonempty, however long Codex runs. The one exception: if the background command's completion notice arrives and the file is still empty or missing, stop waiting and report that the exit file was never written. Send no interim reports while waiting.
-4. Reply with: the contents of <job>/codex-exit.txt, the full contents of <job>/codex-last.txt, and every line of <job>/codex-out.txt that contains "ERROR:".
-```
-
-The `codex-handoff` skill (`.claude/skills/codex-handoff/`) runs attended
-handoffs with this same dispatch prompt; change the two together. Monitor's
-`timeout_ms` defaults to 5 minutes and is capped at 30, so item 3 sets the cap and
-re-arms on expiry; without both, the runner can stop waiting while Codex still runs.
-
-**The exit file is the evidence.** The subagent's reply is a convenience: a probe on
-2026-11-09 showed a haiku subagent returning before its Monitor wait finished. The
-orchestrator classifies the current-job files itself, never paths named only in the
-reply, with one line from the repo root:
-
-```bash
-~/.claude/bin/codex-job-status <job>
-```
-
-It prints `ok` (exit 0), `failed: <reason>` (exit 1) or `unavailable: <ERROR line>`
-(exit 2). It accepts only one decimal exit code in 0-255 (optional final newline);
-`ok` also requires a nonempty last-message file, and the orchestrator still inspects
-the log's ERROR lines. `failed` stops; `unavailable` follows §When Codex is out of
-usage. A read or permission failure stops. A missing completion artifact means Codex
-may still be live: report the `<job>` path and start no other working-tree work and
-no retry over it. Fresh directories keep a stale exit or last message from an
-earlier job from satisfying these checks. A subagent whose background command
-exited without writing the exit file reports so (prompt item 3) instead of waiting
-forever; that missing evidence stops the loop.
+**The exit file is the evidence.** `codex-run` refuses a job directory that already
+holds evidence, writes `codex-exit.txt`, `codex-last.txt` and `codex-out.txt` into
+`<job>`, and prints a `status:` line: `codex-job-status` run on this job. Its exit
+code matches: `ok` (0), `failed: <reason>` (1) or `unavailable: <ERROR line>` (2).
+`codex-job-status` accepts only one decimal exit code in 0-255 (optional final
+newline), and `ok` also requires a nonempty last-message file. `codex-run` also
+prints the log's `ERROR:` lines, which the orchestrator still inspects, and the last
+message. `failed` stops; `unavailable` follows §When Codex is out of usage. A read
+or permission failure stops. Output with a `job:` line but no `status:` line means
+the script was stopped while Codex ran, and Codex may still be live: report the
+`<job>` path and start no other working-tree work and no retry over it. To classify
+a job again later, run `~/.claude/bin/codex-job-status <job>` from the repo root.
 
 ### When Codex is out of usage
 
