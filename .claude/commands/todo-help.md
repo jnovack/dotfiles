@@ -159,6 +159,9 @@ COMMANDS
     re-run every DoD command, and check acceptance criteria, docs,
     technical debt, and any optional DoD items declared in the plan.
     Report PASS/FAIL/WARN.
+    Items whose plan names hermes-send get one full review; retries
+    check only the Corrections and what changed since, and wording
+    goes to one follow-up TODO (WARN) instead of failing the item.
     On FAIL the item rolls back to in progress and a ## Corrections
     section is written into the plan for the retry to pick up.
     On PASS the row is REMOVED from .local/TODO.md and the spec/plan

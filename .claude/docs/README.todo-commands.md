@@ -22,7 +22,7 @@ raw → spec'd → planned → ready → in progress → done → (row removed, 
 | planned | Implementation steps and DoD defined. |
 | ready | Plan reviewed. Cleared for execution. |
 | in progress | Execution started, or a checkpoint failed. Needs work. |
-| done | Implementer finished. Awaiting a checkpoint. |
+| done | The whole plan was executed and is expected to pass. Awaiting a checkpoint. |
 
 `done` is the only transient status: it means the implementing agent believes the work
 is complete, not that anything has verified it. A passing `/todo-checkpoint` **removes
@@ -38,6 +38,30 @@ carries a `## Corrections` section. With one, the item failed a checkpoint and
 `/todo-next <id>` will re-run it against those corrections. Without one, the item is
 either still running or was abandoned mid-flight. `/todo-loop` tells the two apart with
 `~/.claude/bin/todo-agent-live` and checkpoints an abandoned item automatically.
+
+### One item, one plan
+
+`done` covers the whole item. "The files are written, the deploy comes later" is not
+`done`. So every Acceptance Criterion must be one the implementer can meet before it
+reports `done`. When some can only be met later or by the operator (a deploy, a host
+rebuild, a check on a live system), split the item by number:
+
+- **`FEAT-FOO-01`** holds the work the implementer finishes, and its criteria.
+- **`FEAT-FOO-02`** holds the later work, with its own row, spec and criteria, and
+  `FEAT-FOO-01` in its `Prerequisite`. Use the next free number in the group, counting
+  `.local/completed/`. Work that waits on different things gets a number each.
+- **Dependents point at the number they need.** A row that needs the deployed service
+  waits on `-02`; one that only needs the files waits on `-01`.
+- **Never write "part A" and "part B" in one item**, and never use `unattended: no` to
+  hold later work open. That field is for a step inside the plan that needs the operator.
+
+An item that is all operator work keeps its steps in its spec and stays `spec'd`: it gets
+no plan, `/todo-next` never selects it, and reports list it as waiting on the operator.
+When the operator confirms its criteria, retire it without a checkpoint
+([Live work only](#live-work-only)).
+
+Added 2026-12-26 (operator): two ansible items each held an agent part and an operator
+part. They sat at `done` with live checks no checkpoint could pass.
 
 ## File layout
 
@@ -459,6 +483,15 @@ when it lies outside anything the item touched — tracked as a new `raw` TODO; 
 not an outcome. Every command the plan's DoD names is re-run, a command that matches
 nothing fails its item, and validation that cannot run here is reported as "not run",
 never as a pass.
+
+**Hermes items** (the plan's `## Commands` names `hermes-send`) follow different rules,
+because the checkpoint cannot edit Hermes's files and each fix costs a round. The full
+review happens once. A FAIL records `checkpointed: <sha>` in the plan, and a retry
+reviews only the open Corrections and what changed since. Only wrong behavior, a security
+problem, a violated Constraint, a harmful instruction or undelivered work fails the item.
+Everything else becomes one follow-up row and a WARN. Documentation criteria cover only
+the lines the item changed or the spec or plan names. The checkpoint never sends a round
+itself; `/todo-next` does.
 
 **Core (always checked):**
 

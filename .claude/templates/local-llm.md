@@ -27,3 +27,6 @@ go test ./... 2>&1 | tail -n 2000 | ask-local "Which tests failed, and why?"
   transcript as timestamped lines. Send only the part that holds the
   answer (`tail -n 12` for who won): on a whole hour it answered wrong.
 - The input leaves this machine for the model host. Never send secrets.
+- `ask-local` is only for pre-reading. For a general question, draft or
+  second opinion from a local model, use the `openwebui` skill. For work on
+  the infrastructure (VMs, DNS, networking), use the `hermes` skill.

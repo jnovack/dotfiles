@@ -1,6 +1,6 @@
 ---
 name: hermes
-description: Talk to Hermes, the operator's self-hosted agent, through its gateway API — send it a brief in short rounds, review each reply and probe its status after a timeout, keeping Claude's own token use low. Use whenever the work involves sending something to Hermes or asking it to act, for example "ask Hermes", "send it to Hermes", "have Hermes build/fix its skill", "brief Hermes", "what is Hermes doing", or writing a brief or review findings for Hermes. Not for editing the hermes Ansible role, which configures Hermes's host.
+description: Talk to Hermes, the operator's self-hosted agent, through its gateway API — send it a brief in short rounds, review each reply and probe its status after a timeout, keeping Claude's own token use low. Hermes is for work that touches the operator's infrastructure — VMs and CTs, DNS, networking, storage, the hosts and services on them — and for Hermes's own skills and guardrails. Use whenever the work involves sending something to Hermes or asking it to act, for example "ask Hermes", "send it to Hermes", "have Hermes build/fix its skill", "brief Hermes", "what is Hermes doing", or writing a brief or review findings for Hermes. Not for a general question, draft or second opinion from a local model (use the openwebui skill), not for pre-reading a log (`ask-local`), and not for editing the hermes Ansible role, which configures Hermes's host.
 ---
 
 # Hermes
@@ -12,6 +12,14 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
 
 ## Before contacting Hermes
 
+- **Hermes is for infrastructure.** Send it work that touches the
+  operator's environment: VMs and CTs, DNS, networking, storage, the hosts
+  and services on them, and its own skills. A task that only needs a local
+  model to think (draft, reword, summarize, brainstorm, a second opinion)
+  goes to the [openwebui skill](../openwebui/SKILL.md) instead. That skill
+  opens no Hermes session and sets off no tool calls or approvals. Both
+  share Qwen4 on gardevoir, whose queue holds one request, so a general
+  ask sent to Hermes also delays its real work (operator, 2026-12-26).
 - **Ask the operator first for any new purpose.** An earlier OK covers only
   the work it named; check the project's memory for what is covered.
   A todo plan that sends to Hermes is already covered: run its rounds
@@ -233,6 +241,28 @@ After every round, note its job and deliverable where the work is tracked
 Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
+
+- **2026-12-26, Uptime Kuma monitor export (LOG-KUMA-01 round 1).** The
+  prompt said "from Kuma's own data" without naming a path. Hermes chose
+  Kuma's socket.io login with an API key from its environment. It spent 33
+  calls fighting redaction: env reads into credential-shaped names were
+  masked on disk, even through heredocs. The login then failed
+  (`authInvalidToken`), because Kuma's API keys work only for its
+  `/metrics` endpoint. The operator stopped the round. Rule: when the
+  obvious API is awkward or needs a credential, name the data path in
+  the prompt (an endpoint, a file, a `pct exec` read). Say which
+  credential it uses, or that it needs none. A round that has to find a
+  login invites a redaction fight.
+  - The override round, sent with `--continue`, came back as "Context
+    compression is already running ... retry", yet the session went on
+    working. It read PVE's Perl source, wrote a script, then stopped
+    without running it or replying. A fresh, self-contained round worked
+    in one pass: three "step N: pass" lines, checked from the laptop. It
+    put the answer under "Known, don't research" (destroy with
+    `purge=1` also leaves the pool) and named the client (its proxmox
+    plugin). Rule: on a "compression running" reply, don't resend at once.
+    Read the session's messages to see whether it is working, and once it
+    is idle, send a fresh self-contained round, not `--continue`.
 
 - **2026-12-25, NFS refusal rounds (TASK-NFSCHECK-01).** A six-step prompt
   made the same read-only call after each of three changes. Hermes skipped

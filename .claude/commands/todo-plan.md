@@ -30,7 +30,9 @@ Read `.local/TODO.md` and check the item's status:
 
 - `raw`: suggest running `/todo-spec <id>` first and stop.
 - `planned`, `ready`, `in progress`, or `done`: report the current status and ask if the user wants to re-plan. If no, stop.
-- `spec'd`: proceed.
+- `spec'd`: proceed, unless the item is all operator work. That gets no plan
+  ([One item, one plan](../docs/README.todo-commands.md#one-item-one-plan)): say the item
+  waits on the operator, and stop.
 
 ### 2 — Recommend a model
 
@@ -117,7 +119,8 @@ global deny list blocks in every permission mode.
   (step 5b) checks every shell fence against the Bash `deny` and `ask` rules. Choose a
   permitted equivalent; never plan around a denial.
 - **Declare the result** in the frontmatter: `unattended: yes`, or
-  `unattended: no — <reason>` when any step needs the operator. That includes live or
+  `unattended: no — <reason>` when a step inside this plan needs the operator (work
+  that comes after it is a split, step 3d). That includes live or
   external services, credentials, a privileged or destructive action, a judgment call,
   or a command with no permitted equivalent. `no` is a legitimate answer. An item that
   cannot run unattended must say so here, where the operator sees it in step 7's report
@@ -126,6 +129,19 @@ global deny list blocks in every permission mode.
   briefs Hermes through the `hermes` skill's scripts needs no approval, although Hermes
   is a live service with its own key. Name the `hermes-send` commands in
   `## Commands`. The other reasons above still apply to the rest of the plan.
+
+### 3d — One item, one plan
+
+Apply [One item, one plan](../docs/README.todo-commands.md#one-item-one-plan): the
+implementer must be able to meet every Acceptance Criterion by finishing the Steps,
+before it reports `done`. `/todo-spec` splits such work, but some of it only shows once the
+steps are written. For criteria that need a later step or the operator:
+
+1. Move them out of this spec into a new spec with the next number in the group, and
+   add its row: `spec'd`, with this ID as `Prerequisite`.
+2. Point rows that need the later work at the new number.
+3. Plan only what is left. Never write a "part B", an operator section after the Steps,
+   or a DoD box the implementer can't tick.
 
 ### 4 — Write the plan file
 
@@ -214,8 +230,9 @@ Give it the plan file, the spec file, and the repo root, with these jobs:
    `make -n`, `go test -list`, a grep)? Name the step number.
 
 3. **Check the plan covers the spec's Acceptance Criteria.** Every criterion
-   should be reachable by following the Steps. Report any criterion no step
-   produces, and any step that goes beyond the spec's scope.
+   should be met by the time the implementer finishes the Steps. Report any criterion
+   no step produces, any that waits on a later deploy or the
+   operator (step 3d), and any step that goes beyond the spec's scope.
 
 4. **Check placement.** For each Placement row and each step that adds code: does an
    existing near-equivalent already do the job (search by behavior, not name)? Is the
@@ -321,6 +338,7 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 ### 7 — Report
 
 - Confirm the plan was written. Report Priority, queue position, queue changes and the next eligible ready item or preparation step.
+- Name any number split off in step 3d, and what it waits on.
 - State the recommended model and briefly explain why.
 - State the Effort value, and whether the plan revised it from `/todo-spec`'s estimate.
 - List which optional DoD items were included and why.

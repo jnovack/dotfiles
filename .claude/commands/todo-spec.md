@@ -68,9 +68,16 @@ implementer to copy that helper instead of extending it. Keep such a constraint 
 when it is genuinely required, and say why, so the copy it forces is a decision rather
 than an accident.
 
+**Split work that can't all finish together.** Apply
+[One item, one plan](../docs/README.todo-commands.md#one-item-one-plan) to the draft
+Acceptance Criteria: could the implementer meet every one before it reports `done`? Move
+those that need a later step or the operator into the next number of the same group
+(`-02`, `-03`). Do it now, without asking, and say so in the report. Never write
+"part A" and "part B" into one spec.
+
 ### 5 — Write the spec file
 
-Write `.local/todos/<id>.spec.md`:
+Write `.local/todos/<id>.spec.md`, and one for each number split off in step 4:
 
 ```markdown
 ---
@@ -115,7 +122,7 @@ Spawn **one `general-purpose` subagent on `model: sonnet`, in the foreground**,
 report-only. This is mechanical checking, not judgement — do not spend opus on
 it, and do not let it redesign the item.
 
-Give it the spec file path, the repo root, and exactly two jobs:
+Give it the path of every spec written in step 5, the repo root, and exactly two jobs:
 
 1. **Check every factual claim about the repository.** File paths, line
    numbers, symbol names, caller counts, commit SHAs, "X appears nowhere",
@@ -179,6 +186,9 @@ write the confirmed `Type`, and set `Prerequisite` to the immediate tracker IDs
 in the spec's **Dependencies** (`—` if none; see
 [Prerequisite](../docs/README.todo-commands.md#prerequisite)). If the spec
 shows another row depends on this item, update that row's cell too.
+For each number split off in step 4, add a `spec'd` row with its own `Type` and
+`Effort`, the number it waits on as `Prerequisite`, and the original's priority. Point
+rows that depended on the original at the number they need.
 Reassess its priority and queue position using the verified impact and dependencies,
 then maintain the remaining queue under the shared policy. Correct stale
 blocker notes with evidence; do not promote other items or overwrite explicit
@@ -186,7 +196,7 @@ operator assignments. Migrate older tracker columns in place if needed.
 
 ### 9 — Report
 
-Confirm the spec was written. State Type (and whether it changed), Effort,
+Confirm the spec was written, and name any number split off and why. State Type (and whether it changed), Effort,
 Priority and queue position with their reasons;
 report queue changes and the next eligible ready item or preparation step.
 State what the verification pass found — claims corrected, preconditions added,

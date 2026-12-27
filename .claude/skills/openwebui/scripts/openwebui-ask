@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Send one prompt to a local model through Open WebUI; print only the answer.
+
+For general questions where a local model is wanted: drafting, rewording,
+summarizing, a second opinion. Work on the infrastructure goes to Hermes,
+and pre-reading one long log for one answer goes to ask-local.
+
+Usage:
+  openwebui-ask [options] PROMPT_FILE [FILE ...]
+  some-command | openwebui-ask [options] - [FILE ...]
+  openwebui-ask --models
+
+  PROMPT_FILE  the request as plain text; `-` reads it from stdin.
+  FILE         context sent ahead of the prompt, each under a
+               `--- path ---` header.
+
+Options: --model KEY  --system TEXT  --max-tokens N  --temperature T
+         --timeout S  --allow-load  --models
+Exit codes: 0 answered, 1 request failed, 2 bad input or model not loaded.
+
+Each call is a fresh conversation: the model sees only this prompt and its
+files. The answer goes to stdout; one usage line goes to stderr.
+
+Environment: OPENWEBUI_URL (default https://openwebui.oz.local),
+OPENWEBUI_HEADER_FILE (default ~/.config/openwebui/api-header, one line
+"Authorization: Bearer ..."), LMSTUDIO_URL (default http://localhost:1234,
+asked which models are loaded). The header is passed to curl by file: this
+script never reads it, so it can never print it.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+URL = os.environ.get("OPENWEBUI_URL", "https://openwebui.oz.local").rstrip("/")
+HEADER_FILE = os.environ.get("OPENWEBUI_HEADER_FILE",
+                             os.path.expanduser("~/.config/openwebui/api-header"))
+# gardevoir's LM Studio, the server Open WebUI forwards chat to. Through LM
+# Link its listing also shows what tinkaton has loaded, so one probe covers
+# every model Open WebUI offers.
+LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234").rstrip("/")
+# Qwen4 is kept loaded on gardevoir and is the best of the local models on
+# every eval so far (ask-local's README: 13/13 on askeval).
+DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
+# Qwen4 thinks first, and the reasoning counts against max_tokens; at 2048
+# ask-local saw answers cut off mid-sentence. The system prompt, not this
+# limit, keeps the visible answer short.
+DEFAULT_MAX_TOKENS = 8192
+# Claude reads every answer, so the default asks for a short one.
+DEFAULT_SYSTEM = ("Answer directly and briefly. Lead with the answer; no preamble, "
+                  "no restating the question. If you are unsure, say so.")
+PROBE_TIMEOUT = 5
+# Most characters per token measured by ask-local; dividing by it gives the
+# fewest tokens the prompt can be, so only a prompt that can't fit is refused.
+MAX_CHARS_PER_TOKEN = 4.0
+THINK = re.compile(r"<think>.*?</think>\s*", re.S)
+
+
+class InputError(Exception):
+    """The request can't be sent: missing input, unloaded model, too large."""
+
+
+class RequestError(Exception):
+    """The server refused or failed the request."""
+
+
+def curl(url, timeout, header_file=None, body=None, run=subprocess.run):
+    """Return (http_status, body) for one request. Raise RequestError if curl fails.
+
+    The auth header goes to curl as `-H @file`, so its value never passes
+    through this process or into an error message.
+    """
+    cmd = ["curl", "-sS", "--max-time", str(int(timeout)), "-w", "\n%{http_code}"]
+    if header_file:
+        cmd += ["-H", f"@{header_file}"]
+    if body is not None:
+        cmd += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
+    cmd.append(url)
+    try:
+        proc = run(cmd, input=body, capture_output=True, text=True, check=False)
+    except FileNotFoundError as err:
+        raise RequestError("curl was not found on PATH") from err
+    if proc.returncode != 0:
+        detail = proc.stderr.strip()[:300]
+        if proc.returncode == 28:
+            detail = f"timed out after {int(timeout)} s"
+        raise RequestError(f"cannot reach {url}: {detail} (curl exit {proc.returncode})")
+    text, _, status = proc.stdout.rpartition("\n")
+    try:
+        return int(status), text
+    except ValueError as err:
+        raise RequestError(f"unexpected curl output from {url}") from err
+
+
+def loaded_models(fetch=curl):
+    """Return {model key: loaded context or None}, or None if LM Studio can't say."""
+    try:
+        status, text = fetch(f"{LMSTUDIO_URL}/api/v1/models", PROBE_TIMEOUT)
+        if status != 200:
+            return None
+        listing = json.loads(text)
+        return {entry["key"]: (entry["loaded_instances"][0].get("config") or {})
+                .get("context_length")
+                for entry in listing.get("models", [])
+                if entry.get("loaded_instances")}
+    except (RequestError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return None
+
+
+def check_loaded(model, loaded, allow_load):
+    """Return a warning or None; raise InputError for a model that isn't loaded.
+
+    Asking for a model that is on disk but not loaded makes LM Studio load
+    it (25-37 GB on gardevoir), which can unload Qwen4. Hermes runs on
+    Qwen4, so a cold load can stall its rounds (Glimmer loaded in its place
+    broke one on 2026-12-22). The operator decides when that is worth it.
+    """
+    if allow_load:
+        return None
+    if loaded is None:
+        if model == DEFAULT_MODEL:
+            return (f"could not ask LM Studio at {LMSTUDIO_URL} which models are "
+                    f"loaded; sending to {model} anyway")
+        raise InputError(
+            f"could not ask LM Studio at {LMSTUDIO_URL} whether {model} is loaded. "
+            "Use the default model, or ask the operator and pass --allow-load.")
+    if model not in loaded:
+        raise InputError(
+            f"{model} is not loaded (loaded: {', '.join(sorted(loaded)) or 'none'}). "
+            "Asking for it would make LM Studio load it, which can unload the Qwen4 "
+            "Hermes runs on. Ask the operator, then pass --allow-load.")
+    return None
+
+
+def read_text(path, stdin):
+    if path == "-":
+        if stdin is None or stdin.isatty():
+            raise InputError("PROMPT_FILE is `-` but nothing was piped in")
+        return stdin.read()
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as err:
+        raise InputError(f"cannot read {path}: {err.strerror}") from err
+    if b"\0" in data[:8192]:
+        raise InputError(f"{path} looks binary; not sending it")
+    return data.decode("utf-8", errors="replace")
+
+
+def build_messages(prompt, attachments, system):
+    """Return the chat messages: context files first, then the request.
+
+    The request goes last so the model reads it right before answering.
+    """
+    if not prompt.strip():
+        raise InputError("the prompt is empty")
+    parts = [f"--- {name} ---\n{text.rstrip()}" for name, text in attachments]
+    parts.append(prompt.strip())
+    messages = [{"role": "system", "content": system}] if system else []
+    messages.append({"role": "user", "content": "\n\n".join(parts)})
+    return messages
+
+
+def check_size(messages, context, max_tokens):
+    """Raise InputError when the prompt plus reply can't fit the loaded context."""
+    if not context:
+        return
+    chars = sum(len(m["content"]) for m in messages)
+    least = int(chars / MAX_CHARS_PER_TOKEN)
+    if least + max_tokens > context:
+        raise InputError(
+            f"the prompt is at least {least:,} tokens; with {max_tokens:,} for the "
+            f"reply that is over the loaded context of {context:,}. Trim the files.")
+
+
+def parse_reply(text, max_tokens):
+    """Return (answer, usage, finish) from a chat completion body."""
+    try:
+        reply = json.loads(text)
+        choice = reply["choices"][0]
+        answer = choice["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as err:
+        raise RequestError(f"unexpected reply: {text[:300]}") from err
+    finish = choice.get("finish_reason")
+    answer = THINK.sub("", answer).strip()
+    if not answer:
+        if finish == "length":
+            raise RequestError(
+                f"the model used all {max_tokens:,} reply tokens before answering "
+                f"(likely on hidden reasoning); pass --max-tokens {max_tokens * 2}")
+        raise RequestError("the model returned an empty answer")
+    if finish == "length":
+        answer += f"\n\n[cut off at --max-tokens {max_tokens}]"
+    return answer, reply.get("usage") or {}, finish
+
+
+def usage_line(model, usage, seconds, finish):
+    details = usage.get("completion_tokens_details") or {}
+    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    note = f" ({reasoning} reasoning)" if isinstance(reasoning, int) and reasoning else ""
+    return (f"openwebui-ask: {model}: {usage.get('prompt_tokens', '?')} prompt + "
+            f"{usage.get('completion_tokens', '?')} reply tokens{note}, "
+            f"{seconds:.1f} s, finish={finish or '?'}")
+
+
+def ask(model, messages, max_tokens, temperature, timeout, fetch=curl):
+    """Return (answer, usage, finish, seconds)."""
+    body = {"model": model, "stream": False, "max_tokens": max_tokens,
+            "messages": messages}
+    if temperature is not None:
+        body["temperature"] = temperature
+    start = time.monotonic()
+    status, text = fetch(f"{URL}/api/chat/completions", timeout,
+                         header_file=HEADER_FILE, body=json.dumps(body))
+    seconds = time.monotonic() - start
+    if status in (401, 403):
+        raise RequestError(f"Open WebUI refused the key (HTTP {status}); tell the "
+                           "operator. Never read the header file to check it.")
+    if status != 200:
+        raise RequestError(f"HTTP {status}: {text[:400]}")
+    answer, usage, finish = parse_reply(text, max_tokens)
+    return answer, usage, finish, seconds
+
+
+def list_models(fetch=curl):
+    """Return lines `key  loaded|-  context` for every model Open WebUI offers."""
+    status, text = fetch(f"{URL}/api/models", PROBE_TIMEOUT * 3, header_file=HEADER_FILE)
+    if status in (401, 403):
+        raise RequestError(f"Open WebUI refused the key (HTTP {status}); tell the operator.")
+    if status != 200:
+        raise RequestError(f"HTTP {status}: {text[:400]}")
+    try:
+        ids = sorted({entry["id"] for entry in json.loads(text)["data"]})
+    except (ValueError, KeyError, TypeError) as err:
+        raise RequestError(f"unexpected model list: {text[:300]}") from err
+    loaded = loaded_models(fetch)
+    width = max((len(i) for i in ids), default=0)
+    lines = []
+    for key in ids:
+        if loaded is None:
+            state, ctx = "?", ""
+        elif key in loaded:
+            state, ctx = "loaded", loaded[key] or ""
+        else:
+            state, ctx = "-", ""
+        lines.append(f"{key:<{width}}  {state:<6}  {ctx}".rstrip())
+    if loaded is None:
+        lines.append(f"(could not ask LM Studio at {LMSTUDIO_URL} which are loaded)")
+    return lines
+
+
+def main(argv=None, stdin=None, fetch=curl):
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("prompt_file", nargs="?", metavar="PROMPT_FILE")
+    parser.add_argument("files", nargs="*", metavar="FILE")
+    parser.add_argument("--model", default=DEFAULT_MODEL,
+                        help="model key from --models (default: %(default)s)")
+    parser.add_argument("--system", default=DEFAULT_SYSTEM,
+                        help="system prompt; '' sends none (default: be brief)")
+    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS,
+                        help="reply limit, hidden reasoning included (default: %(default)s)")
+    parser.add_argument("--temperature", type=float,
+                        help="sampling temperature (default: the model's own)")
+    parser.add_argument("--timeout", type=float, default=600,
+                        help="seconds to wait for the answer (default: %(default)s)")
+    parser.add_argument("--allow-load", action="store_true",
+                        help="send even if the model isn't loaded (operator's OK only)")
+    parser.add_argument("--models", action="store_true",
+                        help="list the models Open WebUI offers and which are loaded")
+    args = parser.parse_args(argv)
+    stdin = sys.stdin if stdin is None else stdin
+    try:
+        if not os.access(HEADER_FILE, os.R_OK):
+            raise InputError(f"header file not readable: {HEADER_FILE}; ask the operator")
+        if args.models:
+            print("\n".join(list_models(fetch)))
+            return 0
+        if args.prompt_file is None:
+            raise InputError("give a PROMPT_FILE (or `-` for stdin), or --models")
+        loaded = loaded_models(fetch)
+        warning = check_loaded(args.model, loaded, args.allow_load)
+        if warning:
+            print(f"openwebui-ask: {warning}", file=sys.stderr)
+        prompt = read_text(args.prompt_file, stdin)
+        attachments = [(path, read_text(path, None)) for path in args.files]
+        messages = build_messages(prompt, attachments, args.system)
+        check_size(messages, (loaded or {}).get(args.model), args.max_tokens)
+        answer, usage, finish, seconds = ask(args.model, messages, args.max_tokens,
+                                             args.temperature, args.timeout, fetch)
+    except InputError as err:
+        print(f"openwebui-ask: {err}", file=sys.stderr)
+        return 2
+    except RequestError as err:
+        print(f"openwebui-ask: {err}", file=sys.stderr)
+        return 1
+    print(answer)
+    print(usage_line(args.model, usage, seconds, finish), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

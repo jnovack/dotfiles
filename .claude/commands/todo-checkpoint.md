@@ -6,7 +6,7 @@ argument-hint: <id>
 # /todo-checkpoint
 
 Validate that a completed TODO item satisfies its Definition of Done, fixing every
-in-scope defect rather than reporting it. When the item passes, **fix ahead**: audit the
+in-scope defect rather than reporting it ([Hermes items](#hermes-items) differ). When the item passes, **fix ahead**: audit the
 plan of the item `/todo-next` will run next against the repaired tree, and correct it in
 place without executing it.
 
@@ -23,6 +23,62 @@ Before any successful tracker update or default queue selection, read and apply
 [Priority and order](../docs/README.todo-commands.md#priority-and-order).
 It defines the table schema, priority assessment, dependency checks, stable
 ordering and reporting. Invalid invocations that stop at a gate stay read-only.
+
+## Hermes items
+
+An item is a **Hermes item** when its plan's `## Commands` names `hermes-send`, the test
+`/todo-loop` already uses. Hermes owns the files, so this command cannot repair a finding
+in place: every fix costs another Hermes round. Under the ordinary rules such an item may
+never pass. hermes-skills FIX-NASWATCH-01 had taken 24 rounds by 2026-12-25, the later
+ones mostly about wording, because each retry reviewed everything again and each small
+finding failed the item. For a Hermes item these rules override steps 2, 4 and 5 where
+they differ.
+
+- **Never edit a file Hermes owns, and never send Hermes a round from here.** A finding
+  that fails the item goes into `## Corrections`, and `/todo-next` sends it.
+
+- **Review in full once, then only the delta.** On FAIL, record what the review covered:
+  - Set `checkpointed: <sha>` in the plan's frontmatter to the HEAD the review covered,
+    replacing any earlier value. HEAD is enough because Hermes's work arrives as commits.
+    If the review was degraded or the tree holds uncommitted work from this item, remove
+    the field instead, so the retry reviews in full.
+  - In `## Corrections`, list the path and sha256 of each reviewed file that lives outside
+    the repo, such as a script on Hermes's host.
+
+  When the plan has a `checkpointed:` SHA, the reviewer gets only
+  `git diff <checkpointed>` attributed to this item, the outside files whose hash
+  changed, and the open Corrections. Diff a changed outside file against a copy matching
+  the recorded hash; with no such copy, review the whole file. The reviewer answers two
+  questions: is each Correction met, and did the delta introduce a defect? Unchanged text
+  is not reopened. With nothing changed, spawn no reviewer and check the Corrections
+  yourself. In step 4, judge again only the criteria that the delta or a Correction
+  touches, and carry the others forward. Still run the tests. If `git diff <checkpointed>`
+  fails, review in full and say why.
+
+  This applies whatever `implemented_by:` says. `reviewed:` is distrusted for a
+  non-Claude implementer because `/todo-next` wrote it; `checkpointed:` records this
+  command's own review.
+
+- **Only these findings fail the item** (failing tests still do, as in step 3):
+  - wrong behavior, including behavior that was lost;
+  - a security problem, or a violated spec **Constraint**;
+  - an instruction that would lead its reader to a harmful action, such as a wrong
+    target, command or safety rule;
+  - work an **Acceptance Criterion** asks for that was not delivered at all.
+
+  Any other finding that survives adjudication makes the result WARN: wording, an
+  incomplete or imprecise description, older text, a missing guard test. Put all of them
+  in **one** `raw` follow-up row, or extend an existing row that covers the same text, and
+  name it in the report. This is the allowed exception to "residual is not a third
+  outcome". If the wrong text was copied from another file, such as a docstring, say so
+  in the row and have the source fixed first: correcting only the copy lets the error
+  come back. Judge open Corrections by the same test, and move any that no longer
+  qualify to the follow-up row.
+
+- **Documentation criteria cover the lines the item changed**, plus any line the spec or
+  plan names. A criterion worded for a whole file ("every value in the file matches") is
+  judged on those lines only. A wrong claim elsewhere in the file goes to the follow-up
+  row.
 
 ## What to do
 
@@ -49,6 +105,9 @@ whose `Prerequisite` cell or spec **Dependencies** cites this ID. This is a prov
 reassesses the queue, and step 6 selects again after retirement.
 
 ### 2 — Review whatever has not been reviewed yet
+
+For a [Hermes item](#hermes-items), first check the plan for `checkpointed:`. If it is
+there, review only that delta.
 
 This runs **before** the tests, not after. Adjudicating a finding changes code, and the
 test run has to validate the tree that will actually be committed — reviewing after a
@@ -336,7 +395,8 @@ accepting or rejecting it whole.
 ### 5 — Record the outcome
 
 Decide the overall result from steps 2–4 — PASS, FAIL or WARN, as defined by the report
-in step 7 — and update the files to match. Tick a plan DoD box only for an item verified
+in step 7, and for a [Hermes item](#hermes-items) by its own list of what fails — and
+update the files to match. Tick a plan DoD box only for an item verified
 in this run.
 
 **On FAIL** — the work is not done, and the index must say so.
@@ -365,7 +425,10 @@ in this run.
    reproduce have been fixed, and carrying them forward sends the next run to redo work
    that is already done.
 
-3. Tell the user to re-run `/todo-next <id>` — it picks up the Corrections section — then
+3. For a [Hermes item](#hermes-items), record `checkpointed:` and the outside files'
+   hashes, so the retry reviews only what changes next.
+
+4. Tell the user to re-run `/todo-next <id>` — it picks up the Corrections section — then
    `/todo-checkpoint <id>` again.
 
 **On WARN:** The item can stand. Call out what to revisit, and retire it as on PASS.
@@ -497,8 +560,8 @@ after the run costs a failed checkpoint.
    report tells the operator to re-read it and run `/todo-ready <id>`. If the spec's
    approach no longer works at all, set it to `spec'd` and send it back to
    `/todo-spec`.
-5. **Do not execute any target.** Leave `baseline:`, `implemented_by:` and `reviewed:`
-   unset and change no
+5. **Do not execute any target.** Leave `baseline:`, `implemented_by:`, `reviewed:` and
+   `checkpointed:` unset and change no
    source, test, doc or config file on its behalf. Do not pull target work into the
    item just retired.
 
