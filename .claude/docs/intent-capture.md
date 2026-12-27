@@ -18,7 +18,9 @@ asks Claude to check its own diff against the rule before the turn is allowed to
 The **rule** (`templates/intent-capture.md`) is what the hook points Claude back at. It asks for
 three things, in order of durability:
 
-1. The *why* inline at the code point, naming the failure mode a naive revert would cause.
+1. The *why* inline at the code point, written as current state: the constraint, or what breaks
+   under the obvious alternative. Never history (renames, what it used to be, who decided or
+   when, dates, finished ticket IDs): that goes in the commit message.
 2. A named guard test for anything observable at runtime — a red test survives a revert; a
    comment a future session skims past does not.
 3. Conversation-level decisions written to persistent memory, so they outlive the session that
@@ -89,8 +91,8 @@ the `/hooks` command once, or restart Claude Code, to pick it up.
   silently dropped. Intent capture is the orchestrator's job.
 - **Blocks by asking Claude to keep going, never to stop.** A Stop hook's `reason` is fed back as
   Claude's next instruction, so the wording is load-bearing: it ends by handing the turn back to
-  whatever work was still in flight. An earlier revision closed with "say so explicitly and stop"
-  and reliably truncated multi-step turns at the nudge.
+  whatever work was still in flight. Wording such as "and stop" ends the turn at the nudge and
+  drops the rest of a multi-step turn.
 - Honors `stop_hook_active` (exits immediately if set), so the block it raises resolves in one
   extra turn instead of looping forever. Claude Code independently overrides a Stop hook after
   eight consecutive blocks without progress; this guard keeps us well clear of that cap.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stop hook: nudge intent capture when a session left source changes.
 
-Enforces AGENTS.md > Change Discipline > Intent Capture. Claude's cross-session
+Enforces CLAUDE.md > Intent Capture. Claude's cross-session
 memory is unreliable, and a standing instruction is only honored when Claude
 happens to attend to it; this hook makes the *consideration* unconditional by
 firing at end-of-turn regardless of what Claude remembers.
@@ -93,17 +93,18 @@ except Exception:
     pass  # sentinel is best-effort; worst case is a second nudge
 
 # The closing sentence is load-bearing: this text becomes Claude's next
-# instruction, so it must hand the turn back to whatever was in flight. An
-# earlier revision ended with "say so explicitly and stop", which reliably
-# truncated multi-step turns at the nudge.
+# instruction, so it must hand the turn back to whatever was in flight. Any
+# wording such as "and stop" ends the turn and drops the pending work.
 reason = (
-    "Intent-capture check (AGENTS.md > Change Discipline > Intent Capture): you "
-    "changed source this session. For any intentional or non-obvious behavior you "
-    "introduced or changed: (1) put the *why* inline at the code point, naming the "
-    "failure mode a naive revert would cause; (2) if it is behavior, add or update a "
-    "named guard test that fails on revert; (3) persist any decision reached in "
-    "conversation to memory. If nothing you changed qualifies, note that in one line. "
-    "Either way, resume any unfinished work from this turn before ending it."
+    "Intent-capture check (CLAUDE.md > Intent Capture): you changed source this "
+    "session. For any intentional or non-obvious behavior you introduced or "
+    "changed: (1) put the *why* inline at the code point as current state, the "
+    "constraint or what breaks under the obvious alternative; never history "
+    "(renames, what it used to be, who decided or when, dates, finished ticket "
+    "IDs), which goes in the commit message; (2) if it is behavior, add or update "
+    "a named guard test that fails on revert; (3) persist any decision reached in "
+    "conversation to memory. If nothing you changed qualifies, note that in one "
+    "line. Either way, resume any unfinished work from this turn before ending it."
 )
 
 # Current Stop/SubagentStop output shape. decision "continue" prevents the stop
