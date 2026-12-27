@@ -94,7 +94,6 @@ Placement: <N reuse/extend; copies kept: <list, or "none">>
 Unattended: yes
         or: NO — <each FAIL reason> — /todo-loop will stop before this item
 Local:    <value> — the operator may flip it by editing the plan's local: field
-
 Marked ready. Run /todo-next to execute.
 ```
 

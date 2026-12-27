@@ -190,6 +190,11 @@ meets the shape rules in its own Steps and Commands; one that can't is
 `no — <rule>`. Claude's `/todo-next` and `/todo-loop` ignore the field; Cline's
 `/todo-next` takes only `yes`.
 
+Cost is never a reason for `no`, however small the item. Qwen4's tokens are
+free, and a handoff through `cline-run` costs Claude one extra cached turn and
+a few thousand new tokens. The Claude implementer it replaces writes about 45k
+tokens fresh before its first tool call.
+
 ### 4 — Write the plan file
 
 Write `.local/todos/<id>.plan.md`:

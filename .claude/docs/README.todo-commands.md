@@ -397,9 +397,10 @@ through `preflight.py --select local`. Checkpoints of Cline-implemented items
 run in Claude with a full review, because `implemented_by` is not `claude-*`.
 
 To send a ready `local: yes` item to Cline from Claude, say "send it to
-Cline" or "hand `<ID>` to Cline". The `cline-handoff` skill runs Cline's
-`/todo-next` headless on Qwen4, with every tool call auto-approved,
-waits in a haiku subagent, and leaves `/todo-checkpoint <ID>` to Claude.
+Cline" or "hand `<ID>` to Cline". The `cline-handoff` skill runs
+`~/.claude/bin/cline-run` as a background command: Cline's `/todo-next`
+headless on Qwen4, with every tool call auto-approved. It leaves
+`/todo-checkpoint <ID>` to Claude.
 
 The model recommendation follows this guide:
 

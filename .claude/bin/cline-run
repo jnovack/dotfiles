@@ -246,6 +246,7 @@ def main():
         return 64 if stop.code else 0
 
     report = preflight(args.id)
+    pf = load_preflight()
     if report is None or busy():
         return 2
     todo_id = report["selected"]["id"]
@@ -257,7 +258,7 @@ def main():
 
     code = run_cline(repo, todo_id, job)
     plan = {"job": str(job), "path": report["sidecars"]["plan"]["path"]}
-    return check(load_preflight(), repo, todo_id, plan, code)
+    return check(pf, repo, todo_id, plan, code)
 
 
 if __name__ == "__main__":
