@@ -241,6 +241,9 @@ expensive failure to eat. Instruct it to:
   does an existing near-equivalent already do the job (search by behavior, not name)?
   Is it in the module that owns that concern? Was code copied rather than a shared
   helper extended? Is this the third or later hand-maintained copy of something?
+- **check the tests against the plan's `## Tests` section** when it has one, quoted inline: every
+  planned case is present with its planned expected outcome. A case dropped, an
+  expectation changed, or a test its mutation no longer fails is a finding;
 - classify every finding as **in scope** or **out of scope**, giving the reason for the
   latter (see item 2 of the adjudication below), and never park an in-scope gap as a
   "residual";

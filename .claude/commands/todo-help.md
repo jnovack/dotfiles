@@ -119,8 +119,10 @@ COMMANDS
 
   /todo-plan <id> [--no-review]
     Read the spec, write <id>.plan.md with implementation steps,
-    placement decisions (reuse before adding; rule of three on
-    copies), model recommendation, and DoD checklist. Bump to planned.
+    planned tests (cases, expected outcomes, mutations; not test
+    code), placement decisions (reuse before adding; rule of three
+    on copies), model recommendation, and DoD checklist. Bump to
+    planned.
     Revise Effort if the steps change the picture. Lists every shell
     command in ## Commands and declares unattended: yes | no — reason,
     checked by ~/.claude/bin/plan-loop-check against deny/ask rules.

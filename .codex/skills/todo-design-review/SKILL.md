@@ -111,7 +111,10 @@ easier implementation.
    validation. Include applicable negative cases and cross-component contracts,
    exact validation commands when known, required fixtures or environments, and
    authorization prerequisites for live or destructive checks. Distinguish
-   checks run during review from checks the implementer must run later.
+   checks run during review from checks the implementer must run later. When
+   the plan has a `## Tests` section, keep each new test's cases, concrete
+   expected outcomes and failing mutation there; describe tests, do not write
+   their code.
 6. Re-read the final spec and plan together. Resolve contradictions, stale
    alternatives, omitted requirements, out-of-scope steps, and unsupported
    assumptions. Keep future implementation steps unchecked; update tracker

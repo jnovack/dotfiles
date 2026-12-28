@@ -146,19 +146,36 @@ steps are written. For criteria that need a later step or the operator:
 ### 3e — Decide whether Qwen4 may implement it (local:)
 
 Write `local: yes — <basis>` or `local: no — <first failing rule>` in the plan's
-frontmatter; a missing field means `no`. The test is whether the plan can be
-followed without judgment, not the size of the diff.
+frontmatter; a missing field means `no`. The test is how much the implementer
+must write and read, never how many files it touches: one line in each of five
+files is easier than one 150-line test class. In TEST-TODOEVAL-02 shipped size
+did not predict success, and what Qwen4 had to read did: a 10-file, 688-line
+item succeeded while a 5-file, 287-line item looped re-reading its files.
 
 **Eligibility: every `yes` needs all of these.**
 
 - `unattended: yes`, and `plan-loop-check` passes.
-- The work is planned at `model: haiku`, or is docs-only, or is code editing at
-  most 4 files and about 200 changed lines, tests included. The haiku tag is the
-  strongest signal: 7 of 7 haiku plans Qwen4 ran in Cline passed checkpoint.
+- **About 200 authored lines or fewer, tests included.** Authored means code the
+  implementer composes from the plan's description: new logic, new tests, a
+  rewritten function. Edits that apply decided text cost nothing, in any number
+  of files: a value or short block the plan gives literally, a block moved or
+  deleted by its exact text, a rename. Estimate the authored lines from the
+  Steps and `## Tests` and put the estimate in the basis. All 6 items within
+  about 215 shipped lines were usable in TEST-TODOEVAL-01. A docs-only plan has
+  no authored-line limit, only the read budget.
+- **About 1,200 lines to read or fewer**, counted with `wc -l`: the spec, the
+  plan, and each file or line range the Steps have the implementer read or edit.
+  That is about 15K tokens, under 40% of Cline's 40,960-token window, leaving the
+  rest for re-reads, edits and command output. The TEST-TODOEVAL-02 failures
+  were reads that overflowed the window. Put the count in the basis.
 - None of: `model: opus`; live or external services, deploys, credentials, or
   network or web lookups during the run; new dependencies; delivered changes
   outside the repo tree; `hermes-send` in `## Commands` (the hermes skill is
   Claude-only); an open design choice left to the implementer.
+
+`model: haiku` is a strong signal, not a requirement: 7 of 7 haiku plans Qwen4
+ran in Cline passed checkpoint. A `sonnet` plan within both budgets, with its
+design decided, is eligible too.
 
 Disposable work in `/tmp/<id>/` or other scratch locations is allowed for a
 `yes` plan, mutation copies included; only delivered changes must stay in the
@@ -168,16 +185,20 @@ repo (operator, 2026-12-27).
 
 1. **The fix is decided.** Steps state the change and name any helper to reuse.
    Left an open problem, Qwen4 rebuilds what already exists.
-2. **Every edit is anchored.** Each step names the file and exact text, with the
-   replacement given literally or as a `.local/todos/<ID>.patch` applied with
-   `git apply`, hand-edit fallback written out. FEAT-BUILDBOOT-01 and
-   FIX-VWLOCK-01 shipped this way.
+2. **Every edit is anchored.** Each step names the file and the exact text, task
+   or function it changes or follows. Give text literally only where it is short
+   and already decided: a value, a `when:`, a comment or doc line the spec words.
+   Describe authored code by its behavior, the names and signatures it uses, and
+   the helpers it reuses. Writing the implementation into the plan, inline or as
+   a `.patch`, does the work at plan time and saves nothing, so it never earns a
+   `yes`.
 3. **What to read is bounded.** List the files; any over about 800 lines gets
-   line ranges or function names. Whole-file reads overflowed or looped.
+   line ranges or function names. Whole-file reads overflowed or looped. The
+   list is what the read budget counts.
 4. **Every check states its pass condition**, and limits suite output to
    failures where the runner allows. Cases with a verify command passed it.
-5. **New tests come with mutations.** Say what each asserts and which `/tmp/<id>/`
-   mutation must fail it. Qwen4 has written vacuous tests.
+5. **New tests are specified in `## Tests`** (step 3f), each with the
+   `/tmp/<id>/` mutation that must fail it. Qwen4 has written vacuous tests.
 6. **External facts are settled** under "Known, don't research". Qwen4 writes
    unchecked API forms as fact, or burns turns researching them.
 7. **Stops are mechanical**, tied to a command result, never to time or effort.
@@ -194,6 +215,31 @@ Cost is never a reason for `no`, however small the item. Qwen4's tokens are
 free, and a handoff through `cline-run` costs Claude one extra cached turn and
 a few thousand new tokens. The Claude implementer it replaces writes about 45k
 tokens fresh before its first tool call.
+
+### 3f — Specify the tests
+
+The implementer writes both the code and its tests, so a misreading of the spec
+goes into both and the test passes anyway. The plan fixes what each test expects,
+written by someone who read the spec and the tree and is not writing the code.
+Every plan gets a `## Tests` section, whatever its `model:` or `local:`:
+
+- **Where**: the test file and the class or function it goes in.
+- **What it proves**: the Acceptance Criterion or Constraint it guards, in one line.
+- **Cases**: the inputs or fixtures, and each case's expected outcome as a
+  concrete value or condition taken from the spec or the tree, never from
+  running the new code. Include the negative cases the change can meet: invalid
+  or missing input, permission denied, partial failure, and the defect the item
+  exists to remove.
+- **Mutation**: the edit in `/tmp/<id>/` that must fail it, and the expected
+  failure (an assertion failure, not an import error or a skip).
+- **Reuse**: the existing helpers, fixtures and test classes it builds on.
+
+Flesh the tests out; do not write them. The cases and expected outcomes belong to
+the plan, and the test code belongs to the implementer. An entry is complete when
+any two implementers' tests would pass and fail on the same changes. The
+implementer must not change a planned expectation to make its code pass: where
+one looks wrong, it stops and reports. A plan with no testable behavior, such as
+docs only, says so in one line with the reason.
 
 ### 4 — Write the plan file
 
@@ -221,6 +267,12 @@ local: <yes — basis | no — rule>
 
 <Numbered implementation steps. Specific enough that a subagent can execute without inventing
 type signatures, method names, or file paths.>
+
+## Tests
+
+<From step 3f. One entry per test: where it goes, what it proves, its cases with expected
+outcomes (negative cases included), the mutation that must fail it, and what it reuses.
+The implementer writes the test code and must not change an expected outcome.>
 
 ## Placement
 
@@ -307,10 +359,16 @@ Give it the plan file, the spec file, and the repo root, with these jobs:
    (Seen 2026-12-23: the planner tested its own patch and skipped this pass, and
    the checkpoint found six defects, five of them entirely the patch's.)
 
-7. **Check the `local:` verdict.** For a `local: yes` plan, report each
-   eligibility rule (step 3e) it breaks and each shape rule its Steps or
-   Commands miss. A miss is fixed in the plan or turns the field to
-   `no — <rule>`.
+7. **Check the tests.** For each `## Tests` entry: is each expected outcome
+   concrete and taken from the spec or the tree? Would the test as described
+   fail on its mutation, and does that mutation break the behavior the entry
+   names? Report every Acceptance Criterion, Constraint or obvious negative case
+   no entry covers (step 3f).
+
+8. **Check the `local:` verdict.** For a `local: yes` plan, report each
+   eligibility rule (step 3e) it breaks, recounting the authored lines and the
+   read budget, and each shape rule its Steps or Commands miss. A miss is fixed
+   in the plan or turns the field to `no — <rule>`.
 
 Tell it that an empty report is an acceptable outcome, that it must not edit any
 file, and that it must not propose a different approach — the approach was
@@ -405,6 +463,7 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 - List which optional DoD items were included and why.
 - State the placement decisions: what reuses existing code, what is extracted, what
   stays a copy and why, and any follow-up TODOs added.
+- State how many tests `## Tests` plans and which criteria they cover, or why it plans none.
 - State what the verification pass found — anchors corrected, steps reordered,
   or "clean" — and name anything left as a known risk.
 - State the loop-safety result on its own line: `Unattended: yes`, or

@@ -352,9 +352,12 @@ is bigger or smaller than the spec read.
 
 Anchors every cited path, symbol and signature against the current tree before writing, and records a `## Placement`
 section: where each new symbol lives and what existing code it reuses, with a rule of three on copies (see *Keeping
-the project cohesive*). Then it runs a sonnet verification pass: do the anchors resolve, is each step executable in
+the project cohesive*). It also writes a `## Tests` section: for each test, what it proves, its cases with concrete
+expected outcomes (negative cases included) and the mutation that must fail it, but not the test code. The
+implementer writes the tests and may not change a planned expectation, so its own reading of the spec does not grade
+itself. Then it runs a sonnet verification pass: do the anchors resolve, is each step executable in
 order (including whether its validation commands match anything), do the steps cover the spec's Acceptance Criteria,
-and does the placement hold up. Any patch or code the plan supplies is reviewed as an implementation, however well
+do the planned tests have concrete expectations and mutations that fail them, and does the placement hold up. Any patch or code the plan supplies is reviewed as an implementation, however well
 the planner tested it. `/todo-next` dispatches this file verbatim, so an error here is inherited as instruction.
 
 Every plan is written to run unattended, or to say plainly that it cannot. Its `## Commands` section lists each
@@ -383,14 +386,18 @@ That cannot be predicted from settings, so the loop's stop rules remain the back
 `yes — <basis>` or `no — <rule>`, and a missing field means `no`. The rules,
 with their reasons, are in [`todo-plan.md`](../commands/todo-plan.md) step 3e:
 
-- Eligibility: `unattended: yes` and a passing `plan-loop-check`; haiku,
-  docs-only, or at most 4 files and about 200 changed lines; no `model: opus`,
-  live or external service, new dependency, delivered change outside the repo,
-  `hermes-send` or open design choice. Disposable work in `/tmp/<id>/` or other
-  scratch locations is allowed; only delivered changes must stay in the repo.
-- Shape: the fix is decided, edits are anchored, reads are bounded, checks state
-  pass conditions, new tests come with mutations, external facts are settled,
-  stops are mechanical and literals stand alone.
+- Eligibility: `unattended: yes` and a passing `plan-loop-check`; about 200
+  authored lines or fewer, tests included, where literal and mechanical edits
+  in any number of files count nothing; about 1,200 lines to read or fewer
+  (spec, plan and the files or ranges the Steps name); no `model: opus`, live
+  or external service, new dependency, delivered change outside the repo,
+  `hermes-send` or open design choice. File count is not a rule. Disposable
+  work in `/tmp/<id>/` or other scratch locations is allowed; only delivered
+  changes must stay in the repo.
+- Shape: the fix is decided, edits are anchored (authored code described, not
+  pre-written), reads are bounded, checks state pass conditions, new tests are
+  specified in `## Tests` with mutations, external facts are settled, stops are
+  mechanical and literals stand alone.
 
 Claude's commands ignore the field. Cline's `/todo-next` takes only `yes` items,
 through `preflight.py --select local`. Checkpoints of Cline-implemented items

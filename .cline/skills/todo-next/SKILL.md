@@ -74,6 +74,10 @@ switch Cline's provider.
 - Reuse existing code before adding. If correct placement needs a file the
   Steps omitted, make the smallest appropriate change and record it in the
   plan's Placement section. A spec constraint conflict needs a decision.
+- Write the tests the plan's `## Tests` section specifies, if it has one,
+  with its cases and expected outcomes, and run each mutation it names. Never
+  change a planned expected outcome to make the code pass; if one looks
+  wrong, stop and report it.
 - Run the plan's exact commands. Record missing commands in the plan when a
   routine necessary action was omitted; stop for a denied command, unresolved
   scope decision or external authorization. Never bypass permissions by

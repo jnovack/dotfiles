@@ -163,6 +163,12 @@ context so the implementer receives the policy used to maintain the queue.
 > synopsis as a blocker. A denial is the operator's policy, and you may not route
 > around it.
 >
+> **Write the tests the plan's `## Tests` section specifies**, when it has one, with its cases and
+> expected outcomes, and run each mutation it names. The plan's author set those
+> expectations so that your reading of the spec does not grade itself. Never change
+> a planned expected outcome to make your code pass. If one looks wrong, stop and
+> report it in your synopsis as a blocker.
+>
 > When you have completed the implementation:
 >
 > 1. Run the project test suite. Do not consider the work done with failing tests.
