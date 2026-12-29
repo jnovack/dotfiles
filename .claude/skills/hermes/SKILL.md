@@ -49,6 +49,18 @@ OpenAI-compatible gateway, writes the prompts, and reviews what comes back.
   the result afterwards, and fixes the guardrails (AGENTS.md, a README, a
   skill) where Hermes could not work it out (operator, 2026-12-10). The
   briefs and rounds below are for guardrail work, such as healing a skill.
+- **Hermes builds the CTs; standing OK to ask it** (operator, 2026-12-29).
+  For an LXC named in a plan marked `ready`, ask Hermes to create it, without
+  asking first. A review-marked `ready` counts.
+  - Hermes owns the whole chain: build, backup pool, replication, and the PR
+    with the inventory host records and basic playbook. A Claude plan or
+    change never adds host records for a CT that does not exist yet: put
+    "Hermes builds it, PR merged" as a step the rest depends on.
+  - Ask for an install, in plain words, with CTID, hostname, IP, node and
+    size. A request that reads like raw specs can make Hermes decide no
+    skill applies and hand-build it.
+  - Then verify (PR, root key, nesting, pool, replication) and do any post
+    setup.
 
 ## Facts that shape every prompt
 
@@ -241,6 +253,18 @@ After every round, note its job and deliverable where the work is tracked
 Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
+
+- **2026-12-29, router CTs hand-built (FIX-LXCADD-01).** One long session
+  compacted 11 times. Hermes had its full `proxmox-lxc-add` skill, decided
+  it was only for "app installations", and ran `pct create` by hand. A
+  compaction summary then turned "no TUN mapping" into "the user forbade TUN
+  and nesting". Its own RCA blamed a pruned skill, which was false.
+  - Rule: check Hermes's account of its own session against `state.db` and
+    `agent.log`. A compacted copy of a message keeps the original timestamp,
+    so a `[SKILL_PRUNED]` row does not show when pruning happened; the log's
+    "compression started" lines do.
+  - Rule: start a fresh session for each task. Don't let an RCA or a skill
+    fix run on in the session that made the mistake.
 
 - **2026-12-27, homelable key rename (TASK-HLKEY-01).** Two lessons.
   - Round 1's grep for the old variable's full name missed the skill's
