@@ -294,7 +294,7 @@ of looping and time spent, not as cost.
     compression is already running ... retry", yet the session went on
     working. It read PVE's Perl source, wrote a script, then stopped
     without running it or replying. A fresh, self-contained round worked
-    in one pass: three "step N: pass" lines, checked from the laptop. It
+    in one pass: three "step N: pass" lines, checked from the operator's workstation. It
     put the answer under "Known, don't research" (destroy with
     `purge=1` also leaves the pool) and named the client (its proxmox
     plugin). Rule: on a "compression running" reply, don't resend at once.
