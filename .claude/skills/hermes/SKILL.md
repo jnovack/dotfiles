@@ -254,6 +254,13 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-30, PR from Kanban cards (terraform #30).** Three cards chained
+  with `--parent`, each with `--skill github-pr` and a `dir:` workspace in
+  `~/src/terraform`, made two commits and opened the PR on the first try.
+  Rule: for repo work on a card, force-load the skill and name `gh-pr` in the
+  card. A child starts only when its parent is `done`, so an earlier card
+  must finish with `kanban_complete`.
+
 - **2026-12-29, plain-CT rounds (FIX-LXCADD-01).**
   - "A request no path covers stops before any write" let a dry run go
     through the whole preflight, hand-write a `pct create` and offer to run
