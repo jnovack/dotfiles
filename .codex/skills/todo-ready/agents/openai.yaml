@@ -1,0 +1,4 @@
+interface:
+  display_name: "TODO Ready"
+  short_description: "Approve a planned TODO and release its cards"
+  default_prompt: "Use $todo-ready to approve a planned TODO whose plan I have reviewed."

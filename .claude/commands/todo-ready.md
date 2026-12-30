@@ -24,7 +24,8 @@ ordering and reporting. Invalid invocations that stop at a gate stay read-only.
 Read `.local/TODO.md`. Find the row with the given ID.
 
 - If not found: report "ID not found in .local/TODO.md." and stop.
-- If status is `ready`: report "Already marked ready." and stop.
+- If status is `ready` and `.local/todos/<id>.board.json` has `"released": false`: skip to step 4b.
+- Otherwise, if status is `ready`: report "Already marked ready." and stop.
 - If status is `in progress`: report "Item is in progress — execution has started or a checkpoint failed. Finish the work and run `/todo-checkpoint <id>`." Stop.
 - If status is `done`: report "Already done." and stop.
 - If status is `spec'd` or `raw`: report the current status and suggest the appropriate prior step (`/todo-plan` or `/todo-spec`). Stop.
@@ -79,6 +80,24 @@ retain `planned`, report the blocker, and stop; readiness does not override
 it. Otherwise change `planned` to `ready`, reassess priority, and
 reorder the queue under the shared policy. Do not promote unrelated items,
 and never promote the pending prerequisite itself.
+
+### 4b — Release the cards
+
+Skip this step unless the plan has a `## Cards` section and
+`~/.claude/bin/todo-board status` prints `board: on`. Run it only once the row
+is `ready`.
+
+If a prerequisite is still pending, do not release: the report says to run
+`/todo-ready <id>` again after it retires. Otherwise:
+
+```bash
+~/.claude/bin/todo-board release <id>
+```
+
+Exit codes and what to do about them are in
+[Release](../docs/README.todo-board.md#release). Put the command's output in
+the report, in place of "Run /todo-next to execute." A released item is built
+on the board; `/todo-checkpoint <id>` certifies it.
 
 ### 5 — Report
 

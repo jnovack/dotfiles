@@ -180,6 +180,16 @@ class SelectLocalTests(unittest.TestCase):
         self.assertEqual(report["blockers"], [])
         self.assertTrue(report["sidecars"]["plan"]["path"].endswith("FEAT-BETA-01.plan.md"))
 
+    def test_item_on_the_board_is_not_built_twice(self):
+        self.tracker(("FEAT-ALPHA-01", "ready", "—"), ("FEAT-BETA-01", "ready", "—"))
+        self.plan("FEAT-ALPHA-01", "yes")
+        self.plan("FEAT-BETA-01", "yes")
+        (self.todos / "FEAT-ALPHA-01.board.json").write_text("{}")
+        report = inspect(self.root, select="local")
+        self.assertEqual(report["selected"]["id"], "FEAT-BETA-01")
+        self.assertEqual(report["skipped"], [
+            {"id": "FEAT-ALPHA-01", "reason": "on the Kanban board"}])
+
     def test_missing_field_is_no(self):
         self.tracker(("FEAT-ALPHA-01", "ready"))
         self.plan("FEAT-ALPHA-01")

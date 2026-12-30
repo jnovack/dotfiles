@@ -254,6 +254,19 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-29, plain-CT rounds (FIX-LXCADD-01).**
+  - "A request no path covers stops before any write" let a dry run go
+    through the whole preflight, hand-write a `pct create` and offer to run
+    it. Rule: a stop goal says what the reply ends with, not only what must
+    not be written: "no preflight, no command, no offer".
+  - A file a few bytes under its limit made each fix trim other text, once
+    in a section that had to stay byte-identical, because only the first
+    round named it. Rule: name the protected sections in every round on that
+    file.
+  - A plan step that needed an ad hoc API probe looped on `mask-guard` for
+    over 40 minutes. Rule: when a round runs a live check that needs an auth
+    header, say "if a write is refused twice, report the check as not done".
+
 - **2026-12-29, router CTs hand-built (FIX-LXCADD-01).** One long session
   compacted 11 times. Hermes had its full `proxmox-lxc-add` skill, decided
   it was only for "app installations", and ran `pct create` by hand. A

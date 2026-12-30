@@ -241,6 +241,16 @@ implementer must not change a planned expectation to make its code pass: where
 one looks wrong, it stops and reports. A plan with no testable behavior, such as
 docs only, says so in one line with the reason.
 
+### 3g — Write cards for the board
+
+Only for a `local: yes` plan. Run `~/.claude/bin/todo-board status`; unless it
+prints `board: on`, write no `## Cards` section and skip step 6c.
+
+Otherwise add a `## Cards` section before `## DoD Checklist`, in the format and
+under the rules of [Cards](../docs/README.todo-board.md#cards). The cards carry
+the Steps and `## Tests` to a worker that cannot read this plan, so each card
+stands alone. Pick each card's model.
+
 ### 4 — Write the plan file
 
 Write `.local/todos/<id>.plan.md`:
@@ -448,11 +458,25 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
      spec, plan and row. Agree only if each claim is true in the tree, the spec still
      asks for what the user asked for, nothing was added that its goal does not need,
      and Codex edited nothing else.
+     - **You agree, and the plan has `## Cards`:** the row stays `planned`. The
+       operator's `/todo-ready` releases the cards, so nothing else may set `ready`.
      - **You agree:** apply steps 2–4 of [`/todo-ready`](todo-ready.md), which set
        `ready` or name the blocker that keeps the row `planned`. Apply them here rather
        than invoking the command, so step 7 stays the one report.
      - **You disagree:** the row stays `planned`. Do not rework Codex's edits until you
        agree with them: that would mark ready a plan nobody else reviewed.
+
+### 6c — Push the cards
+
+Only for a plan with a `## Cards` section. Once nothing else will edit the
+plan, whatever step 6b decided or skipped:
+
+```bash
+~/.claude/bin/todo-board push <id>
+```
+
+If it fails or refuses, report its line; `/todo-ready` pushes again. Never run
+`release` here.
 
 ### 7 — Report
 
@@ -471,6 +495,7 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 - State `Local: <value>` on its own line.
 - State the Codex review outcome on its own line, then summarize what Codex changed:
   - `Codex review: passed, Claude agrees — ready`
+  - `Codex review: passed, Claude agrees — planned — cards wait for /todo-ready`
   - `Codex review: passed, Claude disagrees — planned — <what you disagree with>`
   - `Codex review: passed, Claude agrees — planned — <blocker from /todo-ready step 4>`
   - `Codex review: not passed — planned — <reason>`
@@ -478,7 +503,10 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 - When the row is `ready`, add the `Pending` line from `/todo-ready` step 5. The operator
   may never run that command for this item, so this report is where they see it, the
   copies kept and the `Unattended` verdict.
+- With `## Cards`, list each card's number, title, model and card ID from `push`.
 - Suggest the next step:
+  - `planned` with cards and nothing else in the way: read the cards on the board,
+    then `/todo-ready <id>`.
   - `ready`: `/todo-next <id>`, once any pending prerequisites retire.
   - `planned` after a skipped review, or one that never started: read the plan and run
     `/todo-ready <id>` when satisfied, or ask for a Codex review of `<id>` to retry.

@@ -181,7 +181,11 @@ def uncommitted(repository, env):
 
 
 def skip_reason(repository, rows, row):
-    plan = repository / ".local" / "todos" / f"{row['id']}.plan.md"
+    todos = repository / ".local" / "todos"
+    # A ready item with cards is the Kanban board's to build (todo-board).
+    if status_of(row) == "ready" and (todos / f"{row['id']}.board.json").is_file():
+        return "on the Kanban board"
+    plan = todos / f"{row['id']}.plan.md"
     if not plan.is_file():
         return "no plan file"
     try:

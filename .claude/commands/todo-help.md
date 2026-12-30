@@ -142,6 +142,9 @@ COMMANDS
     gate. Unattended: NO means /todo-loop will stop before the item.
     Only needed for items /todo-plan or a checkpoint left planned.
     Next: /todo-next
+    With a Kanban board (~/.config/todo-board.json lists the repo), a
+    local: yes plan carries cards; this releases them and the board
+    builds the item. See docs/README.todo-board.md.
 
   /todo-next [id]
     Run the given eligible ready item (or the first eligible one if no ID).

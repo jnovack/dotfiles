@@ -63,6 +63,9 @@ When the operator confirms its criteria, retire it without a checkpoint
 Added 2026-12-26 (operator): two ansible items each held an agent part and an operator
 part. They sat at `done` with live checks no checkpoint could pass.
 
+On a machine with a Kanban board, a `local: yes` item can be built there
+instead of by `/todo-next`: see [README.todo-board.md](README.todo-board.md).
+
 ## File layout
 
 Everything the todo system writes lives under `.local/` — gitignored,

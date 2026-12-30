@@ -84,8 +84,14 @@ they differ.
 
 ### 1 — Identify the item
 
+**The board's items.** When `.local/todos/<id>.board.json` exists, apply
+[Checkpoint](../docs/README.todo-board.md#checkpoint) with this command: it can
+pull the work before the status check below, and closes the cards on PASS or
+WARN. With no such file, this does not apply.
+
 An ID argument is required. If none was provided: list every row in `.local/TODO.md`
-with status `done` or `in progress`, report "Provide an ID:
+with status `done` or `in progress`, and every `ready` row that has a board
+file, report "Provide an ID:
 `/todo-checkpoint <id>`", and stop. Do not guess which item to validate.
 
 Find the row with the given ID. If it does not exist, report "ID not found in
@@ -446,7 +452,10 @@ past, and the operator does not revisit completed items.
 2. **Remove the item's row from `.local/TODO.md` entirely.** Do not set it to `done` and
    leave it in the table.
 
-3. Archive its sidecars — `.local/` is gitignored, so a plain move:
+3. If `.local/todos/<id>.board.json` exists, run
+   `~/.claude/bin/todo-board close <id>`
+   ([Checkpoint](../docs/README.todo-board.md#checkpoint)). Then archive the
+   sidecars — `.local/` is gitignored, so a plain move:
 
    ```bash
    mkdir -p .local/completed

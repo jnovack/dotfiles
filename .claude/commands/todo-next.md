@@ -33,6 +33,11 @@ operator assignments; priority never substitutes for readiness.
   step, then stop. Never pick an `in progress` item without an explicit
   ID — a retry is a deliberate act, not something to sweep up automatically.
 
+**The board's items.** A `ready` row that has `.local/todos/<id>.board.json` is
+built on a Kanban board. Apply [Dispatch](../docs/README.todo-board.md#dispatch):
+default selection skips it, and an explicit ID stops or drops the cards first.
+With no such file, this does not apply.
+
 **Retry after a failed checkpoint.** An `in progress` item is a retry only when
 `.local/todos/<id>.plan.md` carries a `## Corrections` section, which is what
 `/todo-checkpoint` writes when it fails. If it does, proceed — the corrections are

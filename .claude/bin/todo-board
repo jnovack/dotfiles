@@ -1,0 +1,660 @@
+#!/usr/bin/env python3
+"""Build a TODO plan's cards on a Hermes Kanban board.
+
+Usage: todo-board status
+       todo-board push|release|results|pull|close|drop <ID>
+
+Run it from inside the repo. The board is on only when the machine-local
+config (~/.config/todo-board.json, or $TODO_BOARD_CONFIG) lists this repo:
+
+    {"ssh": "user@host",                  required
+     "repos": ["~/src/demo"],             required; absolute or ~ paths
+     "hermes": "~/.local/bin/hermes",     path on the host
+     "assignee": "default",               profile that builds a released card
+     "default_model": "model-key",        for a card with no model: line
+     "default_provider": "lmstudio"}
+
+With no config, or a repo it does not list, nothing here opens a connection:
+the /todo commands are shared with machines that have no Hermes.
+
+Cards come from the plan's "## Cards" section:
+
+    ## Cards
+
+    Text before the first card goes on every card.
+
+    ### Card 1: title
+
+    - model: model-key@provider          optional
+    - verify: `python3 -m unittest t -v`
+    - expect: `^Ran [1-9]`               regex the verify output must match
+
+    What to change, read and test.
+
+A card has no assignee until `release`, and Hermes does not run a card with no
+assignee. `release` copies HEAD to the host, assigns card 1 and starts the
+gate there (this same file, `remote gate`), pushing first when the plan's
+cards changed since the last push. The gate assigns the next card
+only after the current one's verify passes, so a card marked done without
+working code stops the chain.
+
+`pull` brings changed files back; `close` marks the cards done; `drop` gives
+up on a chain (cards archived, so the item can be built another way). The host
+runs no git, and nothing here stages or commits.
+
+Exit codes: 0 done (status: always), 1 failed, 2 refused (board off, bad plan,
+dirty tree, chain not finished).
+"""
+
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+
+HOST_DIR = "todo-board"          # under the remote $HOME
+HOST_SCRIPT = f"{HOST_DIR}/todo-board"
+CARD_RE = re.compile(r"^### Card (\d+): (.+)$")
+META_RE = re.compile(r"^- (model|verify|expect):\s*(.+)$")
+SKIP_DIRS = {".git", "__pycache__"}
+RULES = """Rules: work only in your current directory. Do not use git or the
+network. Do not change an expected value in a test. Run the Verify command.
+When it passes, finish with kanban_request_review, not kanban_complete. If it
+still fails after two fixes, block the card with the output."""
+
+
+class Refused(Exception):
+    """A condition the operator has to clear. Exit 2."""
+
+
+class Failed(Exception):
+    """Something broke. Exit 1."""
+
+
+# --- workstation -----------------------------------------------------------
+
+def config_path():
+    return Path(os.environ.get("TODO_BOARD_CONFIG")
+                or Path.home() / ".config" / "todo-board.json")
+
+
+def repo_root():
+    proc = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                          capture_output=True, text=True, check=False)
+    if proc.returncode:
+        raise Refused("not in a git repository")
+    return Path(proc.stdout.strip()).resolve()
+
+
+def load_config():
+    """(config, repo), or Refused naming why the board is off."""
+    path = config_path()
+    if not path.is_file():
+        raise Refused(f"no config at {path}")
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+        target, repos = config["ssh"], config["repos"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise Failed(f"bad config {path}: {error!r}") from error
+    if not isinstance(target, str) or not isinstance(repos, list):
+        raise Failed(f"bad config {path}: ssh is a string, repos a list")
+    repo = repo_root()
+    if repo not in [Path(r).expanduser().resolve() for r in repos]:
+        raise Refused(f"{repo} is not listed in {path}")
+    return config, repo
+
+
+def parse_cards(text):
+    """The plan's cards, numbered 1..n, each with verify and expect."""
+    section, fence, inside = [], False, False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fence = not fence
+        if not fence and line.startswith("## "):
+            inside = line.strip() == "## Cards"
+            continue
+        if inside:
+            section.append((line, fence))
+    shared, cards = [], []
+    for line, fenced in section:
+        heading = None if fenced else CARD_RE.match(line)
+        if heading:
+            cards.append({"n": int(heading[1]), "title": heading[2].strip(),
+                          "body": []})
+        elif not cards:
+            shared.append(line)
+        else:
+            meta = None if fenced else META_RE.match(line)
+            if meta:
+                cards[-1][meta[1]] = meta[2].strip().strip("`")
+            else:
+                cards[-1]["body"].append(line)
+    if not cards:
+        raise Refused("the plan has no '## Cards' section with '### Card N:' entries")
+    if [c["n"] for c in cards] != list(range(1, len(cards) + 1)):
+        raise Refused("card numbers must run 1, 2, 3 ...")
+    for card in cards:
+        for key in ("verify", "expect"):
+            if not card.get(key):
+                raise Refused(f"card {card['n']} has no '- {key}:' line")
+        try:
+            re.compile(card["expect"])
+        except re.error as error:
+            raise Refused(f"card {card['n']} expect is not a regex: {error}") from error
+        card["body"] = "\n".join(card["body"]).strip()
+    head = "\n".join(shared).strip()
+    for card in cards:
+        card["shared"] = head
+    return cards
+
+
+class Host:
+    def __init__(self, config):
+        self.target = config["ssh"]
+        self.hermes = config.get("hermes", "~/.local/bin/hermes")
+        self.installed = False
+
+    def ssh(self, command, data):
+        proc = subprocess.run(["ssh", "-o", "BatchMode=yes", self.target, command],
+                              input=data, capture_output=True, check=False)
+        if proc.returncode:
+            lines = proc.stderr.decode(errors="replace").strip().splitlines()
+            raise Failed(f"ssh: {lines[-1] if lines else proc.returncode}")
+        return proc.stdout
+
+    def install(self):
+        """Every host op runs this copy of the helper, never a stale one."""
+        if self.installed:
+            return
+        self.ssh(f"mkdir -p {HOST_DIR} && cat > {HOST_SCRIPT}.new && "
+                 f"mv {HOST_SCRIPT}.new {HOST_SCRIPT}",
+                 Path(__file__).resolve().read_bytes())
+        self.installed = True
+
+    def call(self, op, payload):
+        self.install()
+        payload = dict(payload, hermes=self.hermes)
+        out = self.ssh(f"python3 {HOST_SCRIPT} remote {op}",
+                       json.dumps(payload).encode())
+        try:
+            reply = json.loads(out)
+        except ValueError as error:
+            raise Failed(f"host {op}: unreadable reply") from error
+        if "error" in reply:
+            raise Failed(f"host {op}: {reply['error']}")
+        return reply
+
+
+def chain_key(repo, todo_id):
+    digest = hashlib.sha256(str(repo).encode()).hexdigest()[:6]
+    return re.sub(r"[^A-Za-z0-9_-]", "-", f"{repo.name}-{digest}-{todo_id}")
+
+
+def board_file(repo, todo_id):
+    return repo / ".local" / "todos" / f"{todo_id}.board.json"
+
+
+def read_board(repo, todo_id):
+    path = board_file(repo, todo_id)
+    if not path.is_file():
+        raise Refused(f"no cards for {todo_id}: run todo-board push {todo_id}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_board(repo, todo_id, board):
+    board_file(repo, todo_id).write_text(json.dumps(board, indent=2) + "\n",
+                                         encoding="utf-8")
+
+
+def git(repo, *args):
+    proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo,
+                          capture_output=True, check=False)
+    return proc.returncode, proc.stdout
+
+
+def require_clean(repo):
+    code, out = git(repo, "status", "--porcelain", "--untracked-files=normal")
+    if code:
+        raise Failed("git status failed")
+    dirty = [line[3:] for line in out.decode().splitlines()
+             if not line[3:].startswith(".local/")]
+    if dirty:
+        raise Refused(f"tree is not clean: {', '.join(dirty[:5])}")
+
+
+def plan_cards(repo, todo_id):
+    """The plan's cards and a digest that changes when they do."""
+    plan = repo / ".local" / "todos" / f"{todo_id}.plan.md"
+    if not plan.is_file():
+        raise Refused(f"missing plan: {plan}")
+    cards = parse_cards(plan.read_text(encoding="utf-8"))
+    text = json.dumps(cards, sort_keys=True)
+    return cards, hashlib.sha256(text.encode()).hexdigest()
+
+
+def cmd_push(config, repo, todo_id):
+    cards, digest = plan_cards(repo, todo_id)
+    path = board_file(repo, todo_id)
+    old = read_board(repo, todo_id) if path.is_file() else {}
+    if old.get("released"):
+        # Pushing again would archive cards the gate is working through.
+        raise Refused(f"{todo_id} is released: todo-board drop {todo_id} first")
+    for card in cards:
+        model = card.pop("model", None) or config.get("default_model")
+        provider = config.get("default_provider")
+        if model and "@" in model:
+            model, provider = model.rsplit("@", 1)
+        card["model"], card["provider"] = model, provider
+    host = Host(config)
+    host.install()
+    reply = host.call("push", {
+        "key": chain_key(repo, todo_id), "id": todo_id, "cards": cards,
+        "old_ids": [c["card"] for c in old.get("cards", [])]})
+    for card, card_id in zip(cards, reply["ids"]):
+        card["card"] = card_id
+    write_board(repo, todo_id, {
+        "key": chain_key(repo, todo_id), "released": False, "plan": digest,
+        "cards": [{k: c.get(k) for k in ("n", "card", "title", "model",
+                                         "verify", "expect")} for c in cards]})
+    for card in cards:
+        print(f"card {card['n']}: {card['card']} unassigned "
+              f"({card['model'] or 'profile model'}) {card['title']}")
+
+
+def cmd_release(config, repo, todo_id):
+    path = board_file(repo, todo_id)
+    board = read_board(repo, todo_id) if path.is_file() else {}
+    if board.get("released"):
+        raise Refused(f"{todo_id} is already released")
+    require_clean(repo)
+    # The approval is for the plan as it reads now, so the cards must match it.
+    if board.get("plan") != plan_cards(repo, todo_id)[1]:
+        cmd_push(config, repo, todo_id)
+        board = read_board(repo, todo_id)
+    code, head = git(repo, "rev-parse", "HEAD")
+    code2, archive = git(repo, "archive", "--format=tar", "HEAD")
+    if code or code2:
+        raise Failed("cannot snapshot HEAD (no commit yet?)")
+    host = Host(config)
+    host.install()
+    host.ssh(f"python3 {HOST_SCRIPT} remote seed {shlex.quote(board['key'])}", archive)
+    host.call("release", {"key": board["key"], "cards": board["cards"],
+                          "assignee": config.get("assignee", "default")})
+    board["released"], board["baseline"] = True, head.decode().strip()
+    write_board(repo, todo_id, board)
+    print(f"released {todo_id}: card 1 assigned, gate running")
+
+
+def cmd_results(config, repo, todo_id):
+    board = read_board(repo, todo_id)
+    if not board["released"]:
+        print(f"chain: not released ({len(board['cards'])} cards unassigned)")
+        return
+    state = Host(config).call("results", {"key": board["key"]})
+    print(f"chain: {state['chain']}")
+    for card in state["cards"]:
+        print(f"card {card['n']}: {card['card']} verify={card['verify_result']} "
+              f"model={card.get('model') or '-'} tries={card.get('tries', '-')} "
+              f"seconds={card.get('seconds', '-')}")
+    if state.get("reason"):
+        print(f"reason: {state['reason']}")
+    if state.get("output"):
+        print("last verify output:", state["output"], sep="\n")
+
+
+def safe_target(repo, name):
+    """The path a pulled file may be written to, or Failed."""
+    parts = Path(name).parts
+    if (not parts or Path(name).is_absolute() or ".." in parts
+            or parts[0] == ".local" or ".git" in parts):
+        raise Failed(f"refusing path from the board: {name}")
+    target = repo / name
+    if not target.resolve().is_relative_to(repo) or target.is_symlink():
+        raise Failed(f"refusing path from the board: {name}")
+    return target
+
+
+def cmd_pull(config, repo, todo_id):
+    board = read_board(repo, todo_id)
+    if not board["released"]:
+        raise Refused(f"{todo_id} is not released")
+    host = Host(config)
+    state = host.call("results", {"key": board["key"]})
+    if state["chain"] != "passed":
+        raise Refused(f"chain is {state['chain']}, not passed")
+    require_clean(repo)
+    changed, _ = git(repo, "diff", "--quiet", board["baseline"], "HEAD")
+    reply = host.call("pull", {"key": board["key"]})
+    wanted = []
+    for name, content in reply["files"].items():
+        if git(repo, "check-ignore", "-q", "--", name)[0] != 0:
+            wanted.append((safe_target(repo, name), name, content))
+    deleted = [(safe_target(repo, n), n) for n in reply["deleted"]]
+    if changed:
+        # HEAD moved since release: never overwrite a file that moved with it.
+        for _, name, *_ in wanted + deleted:
+            if git(repo, "diff", "--quiet", board["baseline"], "HEAD", "--", name)[0]:
+                raise Refused(f"{name} changed in HEAD since release")
+    for target, name, content in wanted:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(base64.b64decode(content["data"]))
+        target.chmod(0o755 if content["executable"] else 0o644)
+        print(f"wrote {name}")
+    for target, name in deleted:
+        target.unlink(missing_ok=True)
+        print(f"deleted {name}")
+    print(f"baseline: {board['baseline']}")
+
+
+def cmd_close(config, repo, todo_id):
+    board = read_board(repo, todo_id)
+    Host(config).call("close", {"key": board["key"],
+                                "ids": [c["card"] for c in board["cards"]]})
+    board_file(repo, todo_id).unlink()
+    print(f"closed {todo_id}: cards done, host copy removed")
+
+
+def cmd_drop(config, repo, todo_id):
+    board = read_board(repo, todo_id)
+    Host(config).call("drop", {"key": board["key"],
+                               "ids": [c["card"] for c in board["cards"]]})
+    board_file(repo, todo_id).unlink()
+    print(f"dropped {todo_id}: cards archived, host copy removed")
+
+
+# --- Hermes host -------------------------------------------------------------
+
+def root():
+    return Path.home() / HOST_DIR
+
+
+def paths(key):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+        raise Failed("bad chain key")
+    return (root() / key / "base", root() / key / "work", root() / key / "state.json")
+
+
+def hermes(binary, *args, data=None):
+    proc = subprocess.run([os.path.expanduser(binary), "kanban", *args], input=data,
+                          capture_output=True, text=True, check=False)
+    if proc.returncode:
+        lines = (proc.stderr or proc.stdout).strip().splitlines()
+        raise Failed(f"hermes kanban {args[0]}: {lines[-1] if lines else proc.returncode}")
+    return proc.stdout
+
+
+def parse_json(text):
+    """The CLI can print notices before its JSON."""
+    start = re.search(r"^[\[{]", text, re.MULTILINE)
+    if not start:
+        raise Failed("hermes kanban: no JSON in reply")
+    return json.JSONDecoder().raw_decode(text[start.start():])[0]
+
+
+def save(path, state):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load(path):
+    if not path.is_file():
+        raise Failed("no such chain on the host")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def seed(key, data):
+    base, work, _ = paths(key)
+    shutil.rmtree(base.parent, ignore_errors=True)
+    for target in (base, work):
+        target.mkdir(parents=True)
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            archive.extractall(target, filter="data")
+
+
+def remote_push(p):
+    _, work, _ = paths(p["key"])
+    if p["old_ids"]:
+        hermes(p["hermes"], "archive", *p["old_ids"])
+    ids, total = [], len(p["cards"])
+    for card in p["cards"]:
+        body = "\n\n".join(x for x in (
+            card["shared"], card["body"], f"Verify: {card['verify']}", RULES) if x)
+        digest = hashlib.sha256(body.encode()).hexdigest()[:8]
+        args = ["create", f"{p['id']} {card['n']}/{total}: {card['title']}",
+                "--workspace", f"dir:{work}", "--max-runtime", "30m",
+                "--created-by", "todo-board", "--body-file", "-", "--json",
+                "--idempotency-key", f"{p['key']}-{card['n']}-{digest}"]
+        if card["model"]:
+            args += ["--model", card["model"]]
+            if card["provider"]:
+                args += ["--provider", card["provider"]]
+        ids.append(parse_json(hermes(p["hermes"], *args, data=body))["id"])
+    return {"ids": ids}
+
+
+def remote_release(p):
+    _, work, state_path = paths(p["key"])
+    if not work.is_dir():
+        raise Failed("workspace was not seeded")
+    save(state_path, {
+        "chain": "running", "hermes": p["hermes"], "assignee": p["assignee"],
+        "cards": [{"n": c["n"], "card": c["card"], "verify": c["verify"],
+                   "expect": c["expect"], "verify_result": "pending"}
+                  for c in p["cards"]]})
+    hermes(p["hermes"], "assign", p["cards"][0]["card"], p["assignee"])
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    proc = subprocess.run(
+        ["systemd-run", "--user", "--collect", f"--unit=todo-board-{p['key']}",
+         sys.executable, str(Path(__file__).resolve()), "remote", "gate", p["key"]],
+        env=env, capture_output=True, text=True, check=False)
+    if proc.returncode:
+        # Without a gate nothing may run: take the assignee back.
+        hermes(p["hermes"], "assign", p["cards"][0]["card"], "none")
+        raise Failed(f"cannot start the gate: {proc.stderr.strip()}")
+    return {}
+
+
+def run_verify(card, work):
+    """(passed, last lines of output). Model-written code runs here, so the
+    command gets no environment beyond what a shell needs."""
+    env = {"HOME": str(Path.home()), "PATH": "/usr/local/bin:/usr/bin:/bin",
+           "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        proc = subprocess.run(["bash", "-c", card["verify"]], cwd=work, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=900, check=False)
+    except subprocess.TimeoutExpired:
+        return False, "verify timed out after 900s"
+    out = proc.stdout.decode(errors="replace")
+    passed = proc.returncode == 0 and bool(re.search(card["expect"], out, re.MULTILINE))
+    tail = "\n".join(out.strip().splitlines()[-15:])
+    if proc.returncode == 0 and not passed:
+        tail += f"\n(exit 0, but the output does not match expect: {card['expect']})"
+    return passed, tail
+
+
+def record_run(state, card):
+    runs = parse_json(hermes(state["hermes"], "runs", card["card"], "--json"))
+    card["tries"] = len(runs)
+    card["seconds"] = sum((r["ended_at"] or r["started_at"]) - r["started_at"]
+                          for r in runs)
+
+
+def step(state, work):
+    """Advance the chain by at most one card. True while it should keep going."""
+    card = next((c for c in state["cards"] if c["verify_result"] == "pending"), None)
+    if card is None:
+        state["chain"] = "passed"
+        return False
+    task = parse_json(hermes(state["hermes"], "show", card["card"], "--json"))["task"]
+    card["model"] = task.get("model_override")
+    status = task["status"]
+    if status in ("blocked", "archived"):
+        record_run(state, card)
+        state["chain"] = "blocked" if status == "blocked" else "stopped"
+        state["reason"] = f"card {card['n']} is {status}"
+        return False
+    if status not in ("review", "done"):
+        return True
+    record_run(state, card)
+    passed, output = run_verify(card, work)
+    card["verify_result"] = "pass" if passed else "fail"
+    if not passed:
+        state.update(chain="failed", output=output,
+                     reason=f"card {card['n']} is {status} but its verify fails")
+        hermes(state["hermes"], "comment", card["card"],
+               f"gate: verify failed\n{output}"[:4000])
+        return False
+    following = next((c for c in state["cards"] if c["verify_result"] == "pending"), None)
+    if following is None:
+        state["chain"] = "passed"
+        return False
+    hermes(state["hermes"], "assign", following["card"], state["assignee"])
+    return True
+
+
+def gate(key, interval=15, limit=6 * 3600):
+    _, work, state_path = paths(key)
+    deadline = time.monotonic() + limit
+    errors = 0
+    while True:
+        state = load(state_path)
+        try:
+            again = step(state, work)
+            errors = 0
+        except Failed as error:
+            errors += 1
+            again = errors < 5
+            if not again:
+                state.update(chain="error", reason=str(error))
+        if again and time.monotonic() > deadline:
+            state.update(chain="timeout", reason="the chain did not finish in time")
+            again = False
+        save(state_path, state)
+        if not again:
+            return
+        time.sleep(interval)
+
+
+def remote_results(p):
+    return load(paths(p["key"])[2])
+
+
+def files_under(base):
+    found = {}
+    for path in base.rglob("*"):
+        if SKIP_DIRS & set(path.relative_to(base).parts) or path.suffix == ".pyc":
+            continue
+        if path.is_file() and not path.is_symlink():
+            found[path.relative_to(base).as_posix()] = path
+    return found
+
+
+def remote_pull(p):
+    base, work, _ = paths(p["key"])
+    before, after = files_under(base), files_under(work)
+    files = {}
+    for name, path in sorted(after.items()):
+        data = path.read_bytes()
+        executable = os.access(path, os.X_OK)
+        old = before.get(name)
+        if old and old.read_bytes() == data and os.access(old, os.X_OK) == executable:
+            continue
+        files[name] = {"data": base64.b64encode(data).decode(),
+                       "executable": executable}
+    return {"files": files, "deleted": sorted(set(before) - set(after))}
+
+
+def remote_close(p):
+    base = paths(p["key"])[0]
+    for card_id in p["ids"]:
+        task = parse_json(hermes(p["hermes"], "show", card_id, "--json"))["task"]
+        if task["status"] not in ("done", "archived"):
+            # --force: Hermes's own reviewer can claim a card in review at
+            # any moment, and the checkpoint's verdict outranks it.
+            hermes(p["hermes"], "complete", card_id,
+                   "--summary", "checkpoint passed", "--force")
+    shutil.rmtree(base.parent, ignore_errors=True)
+    return {}
+
+
+def remote_drop(p):
+    base = paths(p["key"])[0]
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    # The gate may already have exited; a failure here is not an error.
+    subprocess.run(["systemctl", "--user", "stop", f"todo-board-{p['key']}"],
+                   env=env, capture_output=True, check=False)
+    hermes(p["hermes"], "archive", *p["ids"])
+    shutil.rmtree(base.parent, ignore_errors=True)
+    return {}
+
+
+REMOTE = {"push": remote_push, "release": remote_release,
+          "results": remote_results, "pull": remote_pull, "close": remote_close,
+          "drop": remote_drop}
+
+
+def remote(argv):
+    if argv[:1] == ["gate"] and len(argv) == 2:
+        gate(argv[1], interval=float(os.environ.get("TODO_BOARD_INTERVAL", 15)))
+        return 0
+    if argv[:1] == ["seed"] and len(argv) == 2:
+        seed(argv[1], sys.stdin.buffer.read())
+        return 0
+    try:
+        reply = REMOTE[argv[0]](json.load(sys.stdin))
+    except (Failed, OSError, ValueError, KeyError) as error:
+        reply = {"error": str(error) or type(error).__name__}
+    print(json.dumps(reply))
+    return 0
+
+
+COMMANDS = {"push": cmd_push, "release": cmd_release, "results": cmd_results,
+            "pull": cmd_pull, "close": cmd_close, "drop": cmd_drop}
+
+
+def main(argv):
+    if argv[:1] == ["remote"]:
+        return remote(argv[1:])
+    if argv == ["status"]:
+        try:
+            load_config()
+        except Refused as reason:
+            print(f"board: off ({reason})")
+            return 0
+        except Failed as error:
+            print(f"board: broken ({error})")
+            return 1
+        print("board: on")
+        return 0
+    if len(argv) != 2 or argv[0] not in COMMANDS:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    try:
+        if not re.fullmatch(r"[A-Z0-9]+(-[A-Z0-9]+)+", argv[1]):
+            raise Refused(f"not a TODO ID: {argv[1]}")
+        config, repo = load_config()
+        COMMANDS[argv[0]](config, repo, argv[1])
+    except Refused as reason:
+        print(f"refused: {reason}", file=sys.stderr)
+        return 2
+    except Failed as error:
+        print(f"failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

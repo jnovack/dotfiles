@@ -134,6 +134,10 @@ the authoritative tracker. No separate user sign-off is required. If already
 `ready`, leave it as is. Change only that row's status; preserve its other
 columns, queue order, and all unrelated rows.
 
+A plan with a `## Cards` section is built from those cards: keep them in step
+with the Steps, and leave the status `planned`. `$todo-ready` approves it and
+releases the cards.
+
 If material questions or unmet prerequisites remain, leave the status unchanged
 and report exactly what prevents readiness. Do not overwrite an `in progress`
 or completed status with `ready`; resolve the planning target with the user as
