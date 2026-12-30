@@ -287,8 +287,8 @@ expands `~`.
 
 The Claude skill `cline-handoff` starts this port from Claude: say "send it
 to Cline" and it runs Cline's `/todo-next` headless on a ready `local: yes`
-item, with every tool call auto-approved, waits in a haiku subagent, and
-leaves the checkpoint to Claude.
+item without board cards, with every tool call auto-approved. The script runs
+as a background command and leaves the checkpoint to Claude.
 
 The originals that this port replaced were moved once, by hand, to
 `~/.cline/todo-port-backup` on the machine that held them.

@@ -126,8 +126,9 @@ COMMANDS
     Revise Effort if the steps change the picture. Lists every shell
     command in ## Commands and declares unattended: yes | no — reason,
     checked by ~/.claude/bin/plan-loop-check against deny/ask rules.
-    Also declares local: yes | no — basis (whether Qwen4 in Cline may
-    implement it).
+    Also declares local: yes | no — basis (whether Qwen4 may implement
+    it, card by card on the Kanban board, or in Cline for a plan
+    without cards).
     Then runs a Codex design review. Passed and Claude agrees: bump
     to ready, under /todo-ready's rules. Anything else (Codex
     unavailable, failed, blocked, or Claude disagrees): stays
@@ -143,7 +144,7 @@ COMMANDS
     Only needed for items /todo-plan or a checkpoint left planned.
     Next: /todo-next
     With a Kanban board (~/.config/todo-board.json lists the repo), a
-    local: yes plan carries cards; this releases them and the board
+    local: yes plan may carry cards; this releases them and the board
     builds the item. See docs/README.todo-board.md.
 
   /todo-next [id]

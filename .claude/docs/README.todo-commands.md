@@ -63,8 +63,9 @@ When the operator confirms its criteria, retire it without a checkpoint
 Added 2026-12-26 (operator): two ansible items each held an agent part and an operator
 part. They sat at `done` with live checks no checkpoint could pass.
 
-On a machine with a Kanban board, a `local: yes` item can be built there
-instead of by `/todo-next`: see [README.todo-board.md](README.todo-board.md).
+On a machine with a Kanban board, a `local: yes` plan with cards is built on
+the board instead of by `/todo-next`: see
+[README.todo-board.md](README.todo-board.md).
 
 ## File layout
 
@@ -385,29 +386,38 @@ FAIL  DOCS-EXAMPLE-03  declared `unattended: no` — needs the staging cluster
 Exit 0 when every plan passes, 1 when any fails. The auto-mode classifier can still refuse a command no rule names.
 That cannot be predicted from settings, so the loop's stop rules remain the backstop.
 
-`local:` says whether Qwen4, running in Cline, may implement the plan:
-`yes — <basis>` or `no — <rule>`, and a missing field means `no`. The rules,
-with their reasons, are in [`todo-plan.md`](../commands/todo-plan.md) step 3e:
+`local:` says whether Qwen4 may implement the plan, on the Kanban board when the
+plan has cards and in Cline otherwise: `yes — <basis>` or `no — <rule>`, and a
+missing field means `no`. The rules, with their reasons, are in
+[`todo-plan.md`](../commands/todo-plan.md) step 3e:
 
-- Eligibility: `unattended: yes` and a passing `plan-loop-check`; about 200
-  authored lines or fewer, tests included, where literal and mechanical edits
-  in any number of files count nothing; about 1,200 lines to read or fewer
-  (spec, plan and the files or ranges the Steps name); no `model: opus`, live
-  or external service, new dependency, delivered change outside the repo,
-  `hermes-send` or open design choice. File count is not a rule. Disposable
-  work in `/tmp/<id>/` or other scratch locations is allowed; only delivered
-  changes must stay in the repo.
+- Eligibility: `unattended: yes` and a passing `plan-loop-check`; no
+  `model: opus`, live or external service, new dependency, delivered change
+  outside the repo, `hermes-send` or open design choice. File count is not a
+  rule. Disposable work in `/tmp/<id>/` or other scratch locations is allowed;
+  only delivered changes must stay in the repo.
+- Size: both budgets apply to each card, or to the whole plan when it has no
+  cards. About 200 authored lines or fewer, tests included, where literal and
+  mechanical edits in any number of files count nothing and a docs-only card or
+  plan has no authored-line limit. 2,000 lines to read or fewer: a card counts
+  its delivered text (shared preamble, body, appended Verify line and fixed
+  worker rules) plus the files or ranges it names, with a file that an earlier
+  card creates or grows at its estimated size; a plan without cards counts the
+  spec, the plan and the files or ranges the Steps name.
 - Shape: the fix is decided, edits are anchored (authored code described, not
   pre-written), reads are bounded, checks state pass conditions, new tests are
   specified in `## Tests` with mutations, external facts are settled, stops are
-  mechanical and literals stand alone.
+  mechanical and literals stand alone. With cards, each card's text meets these
+  rules: it carries the test cases and settled facts, and the mutations stay in
+  `## Tests`.
 
-Claude's commands ignore the field. Cline's `/todo-next` takes only `yes` items,
-through `preflight.py --select local`. Checkpoints of Cline-implemented items
-run in Claude with a full review, because `implemented_by` is not `claude-*`.
+Claude's `/todo-next` and `/todo-loop` ignore the field. Cline's `/todo-next`
+takes only `yes` plans without cards, through `preflight.py --select local`.
+Checkpoints of Cline-implemented items run in Claude with a full review, because
+`implemented_by` is not `claude-*`.
 
-To send a ready `local: yes` item to Cline from Claude, say "send it to
-Cline" or "hand `<ID>` to Cline". The `cline-handoff` skill runs
+To send a ready `local: yes` item without cards to Cline from Claude, say "send
+it to Cline" or "hand `<ID>` to Cline". The `cline-handoff` skill runs
 `~/.claude/bin/cline-run` as a background command: Cline's `/todo-next`
 headless on Qwen4, with every tool call auto-approved. It leaves
 `/todo-checkpoint <ID>` to Claude.

@@ -38,8 +38,8 @@ python3 ~/.cline/skills/todo-help/scripts/preflight.py --id <ID>
    for an explicit failed-checkpoint retry. An in-progress item without
    corrections needs `/todo-checkpoint <ID>` and must not be blindly restarted.
    Without an ID, take the row preflight selected; it is the first `ready` row in
-   table order whose plan says `local: yes` and whose prerequisites are retired.
-   Never promote raw/spec'd/planned items.
+   table order whose plan says `local: yes` and has no board cards, and whose
+   prerequisites are retired. Never promote raw/spec'd/planned items.
 2. Require its spec and plan, verify hard dependencies and external prerequisites
    now, and read project conventions and the affected files. If any remaining
    dependency or prerequisite is unmet, stop read-only, naming the selected ID
@@ -66,8 +66,8 @@ python3 ~/.cline/skills/todo-help/scripts/preflight.py --id <ID>
 ## Implement and review
 
 Cline takes only plans whose frontmatter says `local: yes`, decided by Claude's
-`/todo-plan`; the plan's `model:` names Claude's model for the item and does not
-switch Cline's provider.
+`/todo-plan`, and that have no board cards; the plan's `model:` names Claude's
+model for the item and does not switch Cline's provider.
 
 - Follow spec, plan and any Corrections. Verify what earlier attempts already
   completed; do not undo working code just to replay steps.

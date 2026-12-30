@@ -20,7 +20,8 @@ raw → spec'd → planned → ready → in progress → done → retired
 
 Status lives only in `.local/TODO.md`, with ID, Priority, Type, Status, Effort,
 Prerequisite and Summary; row order is the queue. Active specs/plans live in
-`.local/todos/`; passing checkpoint moves them to `.local/completed/` and removes the row. `done` still needs checkpoint.
+`.local/todos/`; passing checkpoint moves them to `.local/completed/` and
+removes the row. `done` still needs checkpoint.
 Failed checkpoint returns to `in progress` with plan Corrections for a retry.
 The tracker and handoff files are ignored, per-repository state shared with
 Claude's TODO commands, not a new Cline-only queue.
@@ -44,7 +45,8 @@ the original checkout is the simplest way to use its existing queue.
 
 Example: `/todo-add fix search totals capped at 10000`, then use its generated
 ID with spec, plan and ready. `/todo-next` takes only `ready` items whose plan
-says `local: yes`, in table order. Explicit IDs do not bypass readiness or
+says `local: yes`, in table order; it does not take a plan with board cards.
+Explicit IDs do not bypass readiness or
 prerequisites. Priorities are P0 urgent, P1 high, P2 normal/default, P3 low;
 hard prerequisites precede dependents. Effort is Light/Medium/Heavy,
 independent of reasoning difficulty.
@@ -57,7 +59,7 @@ independent of reasoning difficulty.
   Cline clients with native skill menus can use the names without `.md`.
 - Uses Cline's selected model. New plans record `model: cline` plus reasoning
   difficulty. Claude `model:` tags don't switch Cline's provider; Cline takes
-  only `local: yes` plans. No Claude CLI or helpers needed.
+  only `local: yes` plans without board cards. No Claude CLI or helpers needed.
 - Fresh read-only verification agents are used when available and authorized;
   otherwise direct review is disclosed. Claude's checkpoint reviews the full
   attributed change set, including untracked files, rather than trusting git

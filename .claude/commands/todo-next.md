@@ -67,7 +67,7 @@ Read the `model:` field from the plan file.
 - **Anything else** (e.g. `codex`, `gemini`): see Non-Claude branch below.
 
 `local:` does not change this. A `local: yes` plan still dispatches its `model:`;
-the field only lets Cline's `/todo-next` take the item too.
+the field only lets Cline's `/todo-next` take an item whose plan has no cards.
 
 ### 4 — Mark the item in progress and record the baseline
 

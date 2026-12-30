@@ -1,8 +1,9 @@
 # TODO Kanban Board
 
 On a machine with a [Hermes](https://github.com/NousResearch/hermes-agent)
-Kanban board, a `local: yes` plan can be built there by a local model, one
-card at a time. Claude plans and checkpoints; the board does the building.
+Kanban board, a `local: yes` plan that has cards is built there by a local
+model, one card at a time, with each card judged against the size budgets on its
+own. Claude plans and checkpoints; the board does the building.
 
 The board is optional. Without `~/.config/todo-board.json`, the `/todo`
 commands work as [README.todo-commands.md](README.todo-commands.md) describes
@@ -51,8 +52,10 @@ what marks an item as the board's.
 ## Cards
 
 A card is one deliverable with one check, small enough for a local model to
-finish without compacting. Each runs in the same directory, after the cards
-before it, so a later card may build on an earlier one.
+finish without compacting. A card fits [`/todo-plan`](../commands/todo-plan.md)
+step 3e's budgets: about 200 authored lines and 2,000 lines to read. Each card
+runs in the same directory, after the cards before it, so a later card may build
+on an earlier one. Cline does not build a plan that has cards.
 
 The worker sees a copy of `HEAD` and the card text. It does not see
 `.local/`, so no spec or plan: put everything it needs on the card.

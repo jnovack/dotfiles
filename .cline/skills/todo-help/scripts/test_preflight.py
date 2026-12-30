@@ -23,6 +23,8 @@ TRACKER = """# TODO
 | Unrelated work | planned | TASK-LIVEVERIFY-01 | P2 |
 """
 
+CARDED = "## Cards\n\n### Card 1: x\n"
+
 
 class PreflightTests(unittest.TestCase):
     def setUp(self):
@@ -151,10 +153,10 @@ class SelectLocalTests(unittest.TestCase):
             lines.append(f"| {todo_id} | P2 | feat | {status} | Light | {needs} | x |")
         (self.root / ".local" / "TODO.md").write_text("\n".join(lines) + "\n")
 
-    def plan(self, todo_id, local=None):
+    def plan(self, todo_id, local=None, body=""):
         field = "" if local is None else f"local: {local}\n"
         (self.todos / f"{todo_id}.plan.md").write_text(
-            f"---\nid: {todo_id}\n{field}---\nlocal: yes\n")
+            f"---\nid: {todo_id}\n{field}---\nlocal: yes\n{body}")
 
     def archive(self, todo_id):
         completed = self.root / ".local" / "completed"
@@ -189,6 +191,84 @@ class SelectLocalTests(unittest.TestCase):
         self.assertEqual(report["selected"]["id"], "FEAT-BETA-01")
         self.assertEqual(report["skipped"], [
             {"id": "FEAT-ALPHA-01", "reason": "on the Kanban board"}])
+
+    def test_plan_with_cards_is_left_to_the_board(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"), ("FEAT-BETA-01", "ready"))
+        self.plan("FEAT-BETA-01", "yes")
+        for name, body in {
+            "carded": CARDED,
+            "heading alone": "## Cards\n",
+            "trailing whitespace": "## Cards  \n\n### Card 1: x\n",
+            "after a closed fence": "```sh\ntrue\n```\n" + CARDED,
+            "after an indented fence": "    ```\n" + CARDED,
+        }.items():
+            with self.subTest(name):
+                self.plan("FEAT-ALPHA-01", "yes", body)
+                report = inspect(self.root, select="local")
+                self.assertEqual(report["selected"]["id"], "FEAT-BETA-01")
+                self.assertEqual(report["skipped"], [
+                    {"id": "FEAT-ALPHA-01", "reason": "has board cards"}])
+
+    def test_cards_outrank_a_local_no(self):
+        # The hint must never tell the operator to flip a carded plan.
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        self.plan("FEAT-ALPHA-01", "no \u2014 opus", CARDED)
+        error = self.refused()
+        self.assertEqual(self.reasons(error), {"FEAT-ALPHA-01": "has board cards"})
+        self.assertNotIn("set local: yes", str(error))
+
+    def test_retry_of_a_carded_plan_is_refused(self):
+        self.tracker(("FEAT-ALPHA-01", "in progress"))
+        self.plan("FEAT-ALPHA-01", "yes", CARDED)
+        error = self.refused("FEAT-ALPHA-01")
+        self.assertEqual(self.reasons(error), {"FEAT-ALPHA-01": "has board cards"})
+        self.assertIn("FEAT-ALPHA-01 is not eligible for Cline", str(error))
+
+    def test_quoted_or_lookalike_heading_is_not_cards(self):
+        self.tracker(("FEAT-ALPHA-01", "ready"), ("FEAT-BETA-01", "ready"))
+        self.plan("FEAT-BETA-01", "yes")
+        for name, body in {
+            "fenced": "```text\n" + CARDED + "```\n",
+            "longer title": "## Cards to draw\n",
+            "lower level": "### Cards\n",
+            "indented": "  ## Cards\n",
+            "mid-sentence": "The ## Cards section is optional.\n",
+        }.items():
+            with self.subTest(name):
+                self.plan("FEAT-ALPHA-01", "yes", body)
+                report = inspect(self.root, select="local")
+                self.assertEqual(report["selected"]["id"], "FEAT-ALPHA-01")
+                self.assertEqual(report["skipped"], [])
+
+    def test_refusal_caused_by_cards_does_not_blame_local(self):
+        plain = "No ready item is eligible for Cline."
+        sidecar = self.todos / "FEAT-ALPHA-01.board.json"
+        self.tracker(("FEAT-ALPHA-01", "ready"))
+        with self.subTest("cards"):
+            self.plan("FEAT-ALPHA-01", "yes", CARDED)
+            self.assertEqual(str(self.refused()), plain)
+        with self.subTest("board sidecar"):
+            self.plan("FEAT-ALPHA-01", "yes")
+            sidecar.write_text("{}")
+            message = str(self.refused())
+            # Before the assertion, so a failure here cannot leak into the next case.
+            sidecar.unlink()
+            self.assertEqual(message, plain)
+        with self.subTest("local: no only"):
+            self.plan("FEAT-ALPHA-01", "no \u2014 opus")
+            message = str(self.refused())
+            self.assertTrue(message.startswith("No ready item is marked local: yes."))
+            self.assertIn("set local: yes", message)
+        with self.subTest("cards and local: no"):
+            self.tracker(("FEAT-ALPHA-01", "ready"), ("FEAT-BETA-01", "ready"))
+            self.plan("FEAT-ALPHA-01", "yes", CARDED)
+            self.plan("FEAT-BETA-01", "no \u2014 opus")
+            error = self.refused()
+            self.assertTrue(str(error).startswith(plain))
+            self.assertIn("set local: yes", str(error))
+            self.assertEqual(self.reasons(error), {
+                "FEAT-ALPHA-01": "has board cards",
+                "FEAT-BETA-01": "local: no \u2014 opus"})
 
     def test_missing_field_is_no(self):
         self.tracker(("FEAT-ALPHA-01", "ready"))

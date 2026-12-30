@@ -152,7 +152,13 @@ files is easier than one 150-line test class. In TEST-TODOEVAL-02 shipped size
 did not predict success, and what Qwen4 had to read did: a 10-file, 688-line
 item succeeded while a 5-file, 287-line item looped re-reading its files.
 
-**Eligibility: every `yes` needs all of these.**
+Write this verdict after steps 3f and 3g, because with cards the size budgets
+judge each card. `yes` means Qwen4 may build the plan: on the board card by card
+when it has cards, otherwise in Cline in one session.
+
+**Eligibility: every `yes` needs all of these.** The two size budgets apply to
+each card, and to the whole plan when it has no cards. Every other eligibility
+rule judges the whole plan.
 
 - `unattended: yes`, and `plan-loop-check` passes.
 - **About 200 authored lines or fewer, tests included.** Authored means code the
@@ -160,14 +166,23 @@ item succeeded while a 5-file, 287-line item looped re-reading its files.
   rewritten function. Edits that apply decided text cost nothing, in any number
   of files: a value or short block the plan gives literally, a block moved or
   deleted by its exact text, a rename. Estimate the authored lines from the
-  Steps and `## Tests` and put the estimate in the basis. All 6 items within
-  about 215 shipped lines were usable in TEST-TODOEVAL-01. A docs-only plan has
-  no authored-line limit, only the read budget.
-- **About 1,200 lines to read or fewer**, counted with `wc -l`: the spec, the
-  plan, and each file or line range the Steps have the implementer read or edit.
-  That is about 15K tokens, under 40% of Cline's 40,960-token window, leaving the
-  rest for re-reads, edits and command output. The TEST-TODOEVAL-02 failures
-  were reads that overflowed the window. Put the count in the basis.
+  Steps and `## Tests` and put the estimate in the basis. With cards, the basis
+  gives the largest authored and read estimates with their card numbers (they
+  may be different cards). All 6 items within about 215 shipped lines were
+  usable in TEST-TODOEVAL-01. A docs-only card or plan has no authored-line
+  limit, only the read budget.
+- **2,000 lines to read or fewer**, counted with `wc -l`. A card counts
+  its delivered text (shared preamble, body, appended Verify line and fixed
+  worker rules) plus each file or line range it names; the worker never sees the
+  spec or plan. A file an earlier card creates or grows counts at its estimated
+  size when this card reads it. A plan with no cards counts the spec, the plan,
+  and each file or line range the Steps have the implementer read or edit. The
+  limit is fixed, not derived from the loaded window, and leaves room for
+  re-reads, edits and command output. The TEST-TODOEVAL-02 failures were reads
+  that overflowed the window. Put the count in the basis.
+- A card over either budget is split. When it cannot be, the verdict names the
+  card and the budget, in this form, and the cards are removed (step 3g):
+  `no — card <N> over the <authored|read> budget`
 - None of: `model: opus`; live or external services, deploys, credentials, or
   network or web lookups during the run; new dependencies; delivered changes
   outside the repo tree; `hermes-send` in `## Commands` (the hermes skill is
@@ -206,10 +221,15 @@ repo (operator, 2026-12-27).
 8. **Literals stand alone**, with no example or aside on the same line. Qwen4
    copies prompt text literally.
 
+With cards, the shape rules apply to each card's own text. The worker sees no
+plan heading, so the card or the shared preamble carries the test cases (rule 5)
+and the settled facts (rule 6). The mutations stay in `## Tests` for the
+checkpoint.
+
 Where the rules don't settle it, decide, and say why in the basis. A `yes` plan
-meets the shape rules in its own Steps and Commands; one that can't is
-`no — <rule>`. Claude's `/todo-next` and `/todo-loop` ignore the field; Cline's
-`/todo-next` takes only `yes`.
+meets the shape rules in its own Steps and Commands, or in its cards; one that
+can't is `no — <rule>`. Claude's `/todo-next` and `/todo-loop` ignore the field;
+Cline's `/todo-next` takes only `yes` plans without cards.
 
 Cost is never a reason for `no`, however small the item. Qwen4's tokens are
 free, and a handoff through `cline-run` costs Claude one extra cached turn and
@@ -243,13 +263,26 @@ docs only, says so in one line with the reason.
 
 ### 3g — Write cards for the board
 
-Only for a `local: yes` plan. Run `~/.claude/bin/todo-board status`; unless it
-prints `board: on`, write no `## Cards` section and skip step 6c.
+Do this before writing the step 3e verdict. Skip it when a whole-plan rule of
+step 3e already rules the plan out.
+
+Run `~/.claude/bin/todo-board status`. Write no `## Cards` section unless it
+prints `board: on`, and none when the plan's checks cannot run on the Hermes
+host (the `verify` rules in [Cards](../docs/README.todo-board.md#cards)). A plan
+without cards is judged as a whole, and skips step 6c.
 
 Otherwise add a `## Cards` section before `## DoD Checklist`, in the format and
 under the rules of [Cards](../docs/README.todo-board.md#cards). The cards carry
 the Steps and `## Tests` to a worker that cannot read this plan, so each card
 stands alone. Pick each card's model.
+
+Split until every card fits step 3e's budgets and shape rules. The plan's total
+size does not count against a carded plan.
+
+A final verdict other than `yes` has no `## Cards` section, including stale
+sections on a re-plan and whenever step 5, 5b or 6b turns it to `no`: step 6c
+and `/todo-ready` push and release any plan that has one. Removing the section
+never calls `drop` or edits a board sidecar.
 
 ### 4 — Write the plan file
 
@@ -376,9 +409,13 @@ Give it the plan file, the spec file, and the repo root, with these jobs:
    no entry covers (step 3f).
 
 8. **Check the `local:` verdict.** For a `local: yes` plan, report each
-   eligibility rule (step 3e) it breaks, recounting the authored lines and the
-   read budget, and each shape rule its Steps or Commands miss. A miss is fixed
-   in the plan or turns the field to `no — <rule>`.
+   eligibility rule (step 3e) it breaks and each shape rule it misses. Recount
+   the authored lines and the read budget for every card when the plan has
+   cards, and for the whole plan otherwise. Check shape against each card's
+   delivered text, or the Steps and Commands without cards; the other
+   eligibility rules stay whole-plan. A miss is fixed in the plan (an oversized
+   card is split) or turns the field to `no — <rule>`, which removes the
+   `## Cards` section.
 
 Tell it that an empty report is an acceptable outcome, that it must not edit any
 file, and that it must not propose a different approach — the approach was
@@ -401,8 +438,9 @@ One verification round. Do not re-spawn over your own corrections.
 `PASS` → continue. On a `FAIL` naming a denied or ask-rule command, replace it with a
 permitted equivalent that does the same job and run the check again. If no permitted
 equivalent exists, set `unattended: no — <the command and why>`, and turn a
-`local: yes` into `local: no — unattended`. Neither `plan-loop-check` nor Cline's
-preflight reads `unattended:`, so a stale `yes` would let Cline select the item.
+`local: yes` into `local: no — unattended` and delete any `## Cards` section.
+Neither `plan-loop-check` nor Cline's preflight reads `unattended:`, so a stale
+`yes` would let Cline select the item.
 The check then fails for that reason, which is the honest result: the item is still
 plannable, but it cannot run in the loop. Never edit settings to make a plan pass. A missing helper
 (not executable) is reported in step 7, not skipped silently.
@@ -443,9 +481,10 @@ and warn that Codex can still change the spec, plan and row. Otherwise:
 
 1. If Codex wrote `ready`, set the row back to `planned` before judging anything. An
    interrupted session then cannot leave an unjudged `ready` for `/todo-loop` to run.
-2. If Codex changed the plan, run step 5b again, re-check `local:` against step 3e,
-   and re-check the `Prerequisite` and `Effort` columns as in step 6, whatever the
-   outcome. Do not repeat step 5.
+2. If Codex changed the plan, run step 5b again, re-check `local:` against step 3e
+   (per card when the plan has cards; a verdict that turns `no` deletes the
+   `## Cards` section), and re-check the `Prerequisite` and `Effort` columns as in
+   step 6, whatever the outcome. Do not repeat step 5.
 3. Decide:
    - **No pass** — Codex did not start, was unavailable or out of usage, failed,
      reported a blocker, or left a question the user has not answered. The row stays

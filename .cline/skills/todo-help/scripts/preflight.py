@@ -12,6 +12,8 @@ import sys
 
 
 REFERENCES = Path(__file__).resolve().parent.parent / "references"
+ON_BOARD = "on the Kanban board"
+HAS_CARDS = "has board cards"
 
 
 class PreflightError(ValueError):
@@ -70,17 +72,21 @@ def status_of(row):
     return row["status"].strip("`").casefold()
 
 
+def plan_lines(path):
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        raise PreflightError("file is missing") from None
+    except (OSError, UnicodeError) as error:
+        raise PreflightError(str(error)) from None
+
+
 def plan_frontmatter(path):
     """Return the plain scalar fields of the plan's opening --- block only.
 
     Body text quotes `local: yes` as an example, so never scan past the block.
     """
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        raise PreflightError("file is missing") from None
-    except (OSError, UnicodeError) as error:
-        raise PreflightError(str(error)) from None
+    lines = plan_lines(path)
     if not lines or lines[0].strip() != "---":
         raise PreflightError("no frontmatter block")
     fields = {}
@@ -94,6 +100,21 @@ def plan_frontmatter(path):
             raise PreflightError("duplicate local: field")
         fields[key] = value
     raise PreflightError("frontmatter has no closing ---")
+
+
+def has_cards(path):
+    """True when the plan has a cards section, which only the board builds.
+
+    Must match `parse_cards` in `todo-board`: only an unindented triple
+    backtick opens or closes a fence, and only `## Cards` outside one counts.
+    """
+    fence = False
+    for line in plan_lines(path):
+        if line.startswith("```"):
+            fence = not fence
+        if not fence and line.startswith("## ") and line.strip() == "## Cards":
+            return True
+    return False
 
 
 def local_value(frontmatter):
@@ -182,14 +203,19 @@ def uncommitted(repository, env):
 
 def skip_reason(repository, rows, row):
     todos = repository / ".local" / "todos"
-    # A ready item with cards is the Kanban board's to build (todo-board).
+    # A ready item with a board sidecar is on the Kanban board (todo-board).
     if status_of(row) == "ready" and (todos / f"{row['id']}.board.json").is_file():
-        return "on the Kanban board"
+        return ON_BOARD
     plan = todos / f"{row['id']}.plan.md"
     if not plan.is_file():
         return "no plan file"
     try:
-        eligible, value = local_value(plan_frontmatter(plan))
+        frontmatter = plan_frontmatter(plan)
+        # Cards are sized one at a time, so a carded plan may be too big for one
+        # session: it stays the board's whatever its status or local: says.
+        if has_cards(plan):
+            return HAS_CARDS
+        eligible, value = local_value(frontmatter)
     except PreflightError as error:
         return f"plan unreadable: {error}"
     if not eligible:
@@ -239,7 +265,11 @@ def refusal(selection, requested_id):
         return f"Blocked: {selection['blockers'][0]}"
     skipped = selection["skipped"]
     if requested_id is None:
-        message = "No ready item is marked local: yes."
+        # A skip for the board's sake may hide an item that is marked yes.
+        if any(entry["reason"] in (HAS_CARDS, ON_BOARD) for entry in skipped):
+            message = "No ready item is eligible for Cline."
+        else:
+            message = "No ready item is marked local: yes."
     else:
         message = f"{requested_id} is not eligible for Cline: {skipped[0]['reason']}."
     # Only a readable plan's verdict is the operator's to flip.

@@ -25,7 +25,8 @@ can hold keys. The script passes provider and model on the command line.
 
 From the repo root, run this as a Bash command with `run_in_background`
 set to true. Give the ID when the operator named one; leave it out and
-preflight picks the next ready `local: yes` item:
+preflight picks the next ready `local: yes` item. It never takes a plan with
+board cards:
 
 ```bash
 ~/.claude/bin/cline-run --jobs "<scratchpad>" <ID>

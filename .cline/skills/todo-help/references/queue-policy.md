@@ -112,13 +112,14 @@ assignment when new evidence conflicts with it.
    execute another item.
 
 Cline's `/todo-next` selects only through `preflight.py --select local`: the
-first `ready` row in table order whose plan says `local: yes` and whose
-prerequisite IDs are retired (absent from the table, with a `.local/completed/`
-file). Preflight reports candidates it skipped for mechanical eligibility
-failures; if the selected item has a remaining external or spec-only blocker,
-stop read-only, name it and have the operator clear it or explicitly request a
-later ID. Do not select another row in that invocation. Default selection
-excludes `in progress` and `done` rows. Keep mechanical selection in preflight.
+first `ready` row in table order whose plan says `local: yes` and has no board
+cards, and whose prerequisite IDs are retired (absent from the table, with a
+`.local/completed/` file). Preflight reports candidates it skipped for
+mechanical eligibility failures; if the selected item has a remaining external
+or spec-only blocker, stop read-only, name it and have the operator clear it or
+explicitly request a later ID. Do not select another row in that invocation.
+Default selection excludes `in progress` and `done` rows. Keep mechanical
+selection in preflight.
 Explicit IDs override queue position only. A failed-checkpoint retry requires an
 explicit ID, `in progress` status and a plan with `## Corrections`. If nothing
 is eligible, report the blocker or next preparation step without promoting
@@ -149,7 +150,8 @@ to at least two digits. Retired IDs are never reused.
 Use Cline's active model. New plans use `model: cline` and separately record
 `reasoning: mechanical|standard|complex`. Cline implements only plans whose
 frontmatter says `local: yes` (decided by Claude's `/todo-plan`, flippable at
-`/todo-ready`), and `preflight.py --select local` enforces it. Model tags are
+`/todo-ready`) and that have no board cards, and `preflight.py --select local`
+enforces it. Model tags are
 not advisory for selection; a Claude plan's `model:` names Claude's model and
 does not switch Cline's provider. An explicit requirement for another executor
 still stops and is reported.
@@ -180,6 +182,7 @@ Stop on a denied command and report exactly what was denied.
 Preserve unrelated user work. No reset, checkout, clean, destructive stash,
 staging, commit or push as incidental bookkeeping. Checkpoints and commits run
 in Claude; no Cline skill commits. Update an existing commit-message handoff to
-describe the full uncommitted set, without AI attribution. Capture concrete deferred work as new
-raw TODOs when the active command permits it. During todo-spec, report out-of-scope
+describe the full uncommitted set, without AI attribution. Capture concrete
+deferred work as new raw TODOs when the active command permits it. During
+todo-spec, report out-of-scope
 findings for a separate capture request instead of modifying unrelated rows.
