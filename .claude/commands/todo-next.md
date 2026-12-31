@@ -36,7 +36,14 @@ operator assignments; priority never substitutes for readiness.
 **The board's items.** A `ready` row that has `.local/todos/<id>.board.json` is
 built on a Kanban board. Apply [Dispatch](../docs/README.todo-board.md#dispatch):
 default selection skips it, and an explicit ID stops or drops the cards first.
-With no such file, this does not apply.
+An `in progress` retry of an item with that file runs only when its pull request is not
+merged and `git branch --show-current` prints the file's `branch`; Dispatch says what to
+report otherwise. With no such file, this does not apply.
+
+**A built branch holds one item.** When `git branch --show-current` prints `todo/<other>`
+and `<other>` is not the item to run, stop before any write. Name that branch and
+`git switch <default>`: work done here would be committed to the other item's pull
+request.
 
 **Retry after a failed checkpoint.** An `in progress` item is a retry only when
 `.local/todos/<id>.plan.md` carries a `## Corrections` section, which is what
@@ -57,7 +64,10 @@ Read `.local/todos/<id>.spec.md` and `.local/todos/<id>.plan.md`.
 
 Before dispatch (including explicit IDs and retries), verify prerequisites
 against current evidence. An explicit ID bypasses queue position only.
-Unresolved dependencies, cycles or external blockers stop dispatch.
+Unresolved dependencies, cycles or external blockers stop dispatch. So does an
+ordering note saying the item waits for a pull request to merge, until the check in
+[Prerequisite](../docs/README.todo-commands.md#prerequisite) clears it: this branch
+would lack the work the item builds on.
 
 ### 3 — Check the model
 

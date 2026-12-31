@@ -299,6 +299,15 @@ would go stale every time an intermediate item changes.
 - Only tracker IDs go in the cell, including `done` rows still awaiting
   checkpoint. External conditions (a host, a secret, an operator decision)
   stay in `## Ordering notes`, which the cell does not replace.
+- **A note that an item waits for a pull request to merge is an unmet external
+  prerequisite**, whatever the row's status and whether the ID was given
+  explicitly or this is a retry. Run `gh pr view <url> --json
+  state,mergeCommit`. It is satisfied only when the state is `MERGED` and
+  `git merge-base --is-ancestor <mergeCommit.oid> <default branch>` exits 0 for
+  the local default branch. Then delete the note. Otherwise the item stays held:
+  not merged, a query that fails, or a commit missing locally, in which case ask
+  the operator to update the default branch. Work built without it would lack
+  the code it depends on.
 - Hard prerequisites only, as in step 2 of the queue policy: file overlap or a
   contextual mention is not a prerequisite.
 - The spec's **Dependencies** section is the authority once a spec exists; the

@@ -1,10 +1,15 @@
 """Tests for todo-board, run as a real process in a scratch repo.
 
-`ssh`, `hermes` and `systemd-run` are fakes on PATH. The fake `ssh` runs the
-command in a scratch "host" home, so the host side of todo-board runs for
-real. The fake `hermes` keeps a board in a JSON file, and fails a call on
-demand (see `faults`). Both `hermes` and `systemctl` log to one file, so the
-order of their calls can be checked.
+`ssh`, `hermes`, `systemd-run` and Hermes's `gh-pr` are fakes. The fake `ssh`
+runs the command in a scratch "host" home, so the host side of todo-board runs
+for real. The fake `hermes` keeps a board in a JSON file, builds a card when it
+is assigned (see `workers`) and fails a call on demand (see `faults`). Both
+`hermes` and `systemctl` log to one file, so the order of their calls can be
+checked.
+
+The GitHub URLs are rewritten to a bare repo in the scratch directory by
+`url.insteadOf`, and git may use no protocol but `file`, so nothing here can
+reach GitHub.
 
 Run: python3 -B -m unittest discover -s .claude/bin -p 'test_todo_board.py'
 """
@@ -23,6 +28,9 @@ from unittest import mock
 BIN = Path(__file__).resolve().parent
 RUN = BIN / "todo-board"
 ID = "FEAT-DEMO-01"
+BRANCH = f"todo/{ID}"
+BOT = "bot[bot] <1+bot[bot]@users.noreply.github.com>"
+PR = "https://github.com/jnovack/demo/pull/7"
 PLAN = """# plan
 
 ## Steps
@@ -33,7 +41,7 @@ Not a card.
 
 Shared goal.
 
-### Card 1: first
+### Card 1: feat: first
 
 - model: small@tinkaton
 - verify: `cat one.txt`
@@ -46,7 +54,7 @@ Create one.txt.
 ### Card 9: not a card
 ```
 
-### Card 2: second
+### Card 2: feat: second
 
 - verify: `cat two.txt`
 - expect: `^two$`
@@ -56,10 +64,14 @@ Create two.txt.
 ## DoD Checklist
 """
 
+GOOD = object()  # a worker that writes what its card's verify reads
+
 FAKE_SSH = r"""#!/usr/bin/env python3
 import os, subprocess, sys
 open(os.environ["SSH_LOG"], "a").write(sys.argv[-1] + "\n")
 env = dict(os.environ, HOME=os.environ["HOST_HOME"])
+if env.get("HOST_GIT_CONFIG"):
+    env["GIT_CONFIG_GLOBAL"] = env["HOST_GIT_CONFIG"]
 code = subprocess.run(["bash", "-c", sys.argv[-1]], cwd=env["HOME"], env=env).returncode
 if env.get("SSH_DROP") and env["SSH_DROP"] in sys.argv[-1]:
     sys.exit("Connection closed")  # the command ran; its reply is lost
@@ -67,7 +79,7 @@ sys.exit(code)
 """
 
 FAKE_HERMES = r"""#!/usr/bin/env python3
-import json, os, re, sys
+import json, os, re, subprocess, sys
 db = os.environ["BOARD_DB"]
 board = json.load(open(db)) if os.path.exists(db) else {}
 _, _, verb, *rest = sys.argv  # hermes kanban <verb> ...
@@ -79,9 +91,12 @@ print("Vaultwarden: noise before the JSON", file=sys.stderr)
 faults = json.load(open(db + ".faults")) if os.path.exists(db + ".faults") else {}
 lost = False  # the call takes effect and then reports a failure
 for pattern, left in faults.items():
+    skip, left = left if isinstance(left, list) else (0, left)
     if left and re.search(pattern.removeprefix("after "), line):
-        faults[pattern] = left - 1
+        faults[pattern] = [skip - 1, left] if skip else [0, left - 1]
         json.dump(faults, open(db + ".faults", "w"))
+        if skip:
+            continue
         if not pattern.startswith("after "):
             sys.exit("injected failure")
         lost = True
@@ -98,7 +113,22 @@ if verb == "create":
     print("notice on stdout")
     print(json.dumps({"id": card}))
 elif verb == "assign":
-    board[rest[0]]["assignee"] = None if rest[1] == "none" else rest[1]
+    card = board[rest[0]]
+    card["assignee"] = None if rest[1] == "none" else rest[1]
+    jobs = json.load(open(db + ".worker")) if os.path.exists(db + ".worker") else {}
+    job = jobs.get(re.search(r" (\d+)/\d+: ", card["title"])[1])
+    if job and card["assignee"]:
+        work = card["workspace"].removeprefix("dir:")
+        for name, text in job["files"].items():
+            path = os.path.join(work, name)
+            if text is None:
+                os.unlink(path)
+            else:
+                open(path, "w").write(text)
+        if job["run"]:
+            subprocess.run(["bash", "-c", job["run"]], cwd=work, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        card["status"] = "review"
 elif verb == "show":
     print(json.dumps({"task": board[rest[0]]}))
 elif verb == "runs":
@@ -129,6 +159,62 @@ echo "systemctl $@" >> "$SYSTEMD_LOG"
 if [ "$2" = is-active ]; then echo "${FAKE_UNIT_STATE:-active}"; fi
 """
 
+# Models the installed script's interface and the checks the board relies on.
+# After <sub> takes effect, GHPR_LOSE loses its reply and GHPR_KILL kills the
+# gate that asked.
+FAKE_GH_PR = r"""#!/usr/bin/env python3
+import os, pathlib, re, signal, subprocess, sys
+BOT_NAME='bot[bot]'
+BOT_EMAIL='1+bot[bot]@users.noreply.github.com'
+CREDENTIAL_HELPER="/nonexistent/helper"
+sub, *args = sys.argv[1:]
+open(os.environ["GHPR_LOG"], "a").write(" ".join([sub, *args]) + "\n")
+def die(why):
+    sys.exit("gh-pr: REFUSED: " + why)
+def git(*args):
+    return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE,
+                          text=True).stdout
+allowed = os.environ.get("GHPR_ALLOWED", "demo")
+if os.environ.get("GHPR_FAIL") == sub:
+    die("injected " + sub)
+if sub == "start":
+    if args[0] != allowed:
+        die("'%s' is not an allowed repo" % args[0])
+    os.chdir(os.path.join(os.environ["GH_PR_SRC"], args[0]))
+    git("fetch", "--prune", "--quiet", "origin")
+    git("switch", "--quiet", "--no-track", "-c", args[1], "origin/main")
+    pathlib.Path(".git/HERMES_PR_BRANCH").write_text(args[1])
+else:
+    if "GH_PR_REPO" in os.environ:
+        die("GH_PR_REPO is set")
+    if os.getcwd() != os.path.join(os.environ["GH_PR_SRC"], allowed):
+        die("cannot infer repo")
+    branch = pathlib.Path(".git/HERMES_PR_BRANCH").read_text()
+if sub == "commit":
+    if (git("config", "user.name").strip(), git("config", "user.email").strip()) != (
+            BOT_NAME, BOT_EMAIL):
+        die("commit identity")
+    if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
+        die("nothing staged")
+    git("commit", "--quiet", "-m", " ".join(args))
+if sub == "push":
+    helpers = git("config", "--get-all", "credential.helper").split("\n")[:-1]
+    if "" in helpers:
+        helpers = helpers[len(helpers) - helpers[::-1].index(""):]
+    if helpers != [CREDENTIAL_HELPER]:
+        die("credential.helper resolves to %s" % helpers)
+    git("push", "--quiet", "origin", "HEAD:refs/heads/" + branch)
+if sub == "pr":
+    pathlib.Path(os.environ["GHPR_LOG"] + ".body").write_text(
+        pathlib.Path(args[0]).read_text())
+    if "GHPR_NO_URL" not in os.environ:
+        print("https://github.com/jnovack/demo/pull/7")
+if os.environ.get("GHPR_KILL") == sub:
+    os.kill(os.getppid(), signal.SIGKILL)
+if os.environ.get("GHPR_LOSE") == sub:
+    sys.exit("error: connection reset")
+"""
+
 
 def load_board():
     """todo-board as a module, for the parts a subprocess cannot reach."""
@@ -154,30 +240,58 @@ class BoardTest(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         self.config = top / "config.json"
         self.db, self.ssh_log = top / "board.json", top / "ssh.log"
+        self.origin, self.gh_pr_log = top / "origin.git", top / "gh-pr.log"
+        self.gh_pr = self.host / ".hermes/skills/github-pr/scripts/gh-pr"
+        self.gh_pr.parent.mkdir(parents=True)
+        self.gh_pr.write_text(FAKE_GH_PR)
+        self.gh_pr.chmod(0o755)
+        # No inherited GIT_*: one could point these commands at a real repo, or
+        # give the host's commits an identity of its own.
         self.env = dict(
-            os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH"))},
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             HOME=str(top), HOST_HOME=str(self.host), BOARD_DB=str(self.db),
             SSH_LOG=str(self.ssh_log), SYSTEMD_LOG=str(top / "systemd.log"),
+            GHPR_LOG=str(self.gh_pr_log),
             TODO_BOARD_CONFIG=str(self.config), TODO_BOARD_INTERVAL="0",
-            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            GIT_CONFIG_GLOBAL=str(self.git_config("gitconfig", self.origin)),
+            GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
         self.configure(repos=[str(self.repo)], hermes=str(bin_dir / "hermes"))
         todos = self.repo / ".local" / "todos"
         todos.mkdir(parents=True)
         (self.repo / ".gitignore").write_text(".local/\n*.log\n")
         (self.repo / "keep.txt").write_text("kept\n")
         (todos / f"{ID}.plan.md").write_text(PLAN)
-        self.git("init", "-q")
+        self.git("init", "-q", "--bare", "-b", "main", str(self.origin))
+        self.git("init", "-q", "-b", "main")
+        self.set_origin("git@github.com:jnovack/demo.git")
         self.git("add", "-A")
         self.git("commit", "-qm", "base")
+        self.git("push", "-q", "origin", "main")
+
+    def git_config(self, name, target):
+        """A global git config that sends the GitHub URLs to `target`."""
+        path = self.repo.parent / name
+        urls = "".join(f"\tinsteadOf = {url}\n" for url in (
+            "https://github.com/jnovack/demo", "https://github.com/jnovack/demo.git",
+            "git@github.com:jnovack/demo.git", "git@github.com:JNovack/demo.git"))
+        path.write_text(f'[url "{target}"]\n{urls}'
+                        "[user]\n\tname = t\n\temail = t@t\n"
+                        "[commit]\n\tgpgsign = false\n"
+                        "[credential]\n\thelper = /nonexistent/global\n")
+        return path
+
+    def set_origin(self, url):
+        self.git("config", "remote.origin.url", url)
 
     def configure(self, **extra):
         self.config.write_text(json.dumps(dict(
             {"ssh": "me@host", "default_model": "big",
              "default_provider": "lmstudio"}, **extra)))
 
-    def git(self, *args):
-        subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True)
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env,
+                              check=True, stdout=subprocess.PIPE, text=True).stdout
 
     def run_board(self, *args):
         return subprocess.run([sys.executable, str(RUN), *args], cwd=self.repo,
@@ -197,13 +311,13 @@ class BoardTest(unittest.TestCase):
         self.db.write_text(json.dumps(board))
 
     def work(self):
-        return next((self.host / "todo-board").glob("*/work"))
+        return next((self.host / "todo-board").glob("*/demo"))
 
-    def gate(self):
+    def gate(self, check=True):
         """Run the host gate until it stops; returns its state."""
         key = self.work().parent.name
         subprocess.run([sys.executable, str(RUN), "remote", "gate", key],
-                       env=dict(self.env, HOME=str(self.host)), check=True,
+                       env=dict(self.env, HOME=str(self.host)), check=check,
                        timeout=30)
         return json.loads((self.work().parent / "state.json").read_text())
 
@@ -215,7 +329,7 @@ class BoardTest(unittest.TestCase):
 
     def assert_off(self):
         self.assertIn("board: off", self.ok("status"))
-        for command in ("push", "release", "results", "pull", "close", "drop"):
+        for command in ("push", "release", "results", "changes", "close", "drop"):
             self.assertEqual(self.run_board(command, ID).returncode, 2, command)
         self.assertFalse(self.ssh_log.exists(), "ssh ran with the board off")
 
@@ -289,11 +403,9 @@ class BoardTest(unittest.TestCase):
     # -- gate -------------------------------------------------------------
 
     def test_gate_releases_the_next_card_only_after_verify_passes(self):
+        self.workers(GOOD, GOOD)
         self.release()
-        (self.work() / "one.txt").write_text("one\n")
-        (self.work() / "two.txt").write_text("two\n")
-        self.set_status("t_1", "review")
-        self.set_status("t_2", "review")
+        self.assertIsNone(self.board()["t_2"]["assignee"])
         state = self.gate()
         self.assertEqual(state["chain"], "passed")
         self.assertEqual(self.board()["t_2"]["assignee"], "default")
@@ -302,7 +414,9 @@ class BoardTest(unittest.TestCase):
     def test_gate_stops_on_a_false_done(self):
         self.release()
         self.set_status("t_1", "done")
+        head = self.head()
         state = self.gate()
+        self.assertEqual(self.head(), head)
         self.assertEqual(state["chain"], "failed")
         self.assertIsNone(self.board()["t_2"]["assignee"])
         self.assertIn("verify failed", self.board()["t_1"]["comment"])
@@ -311,7 +425,9 @@ class BoardTest(unittest.TestCase):
         self.release()
         (self.work() / "one.txt").write_text("no tests ran\n")
         self.set_status("t_1", "review")
+        head = self.head()
         self.assertEqual(self.gate()["chain"], "failed")
+        self.assertEqual(self.head(), head)
 
     def test_gate_stops_on_a_blocked_card(self):
         self.release()
@@ -323,8 +439,9 @@ class BoardTest(unittest.TestCase):
     # -- helpers for the failure cases -------------------------------------
 
     def faults(self, rules):
-        """{regex over "<verb> <args>": how many matching calls fail}. A
-        leading "after " lets the call take effect before it fails."""
+        """{regex over "<verb> <args>": how many matching calls fail, or
+        [how many pass first, how many then fail]}. A leading "after " lets the
+        call take effect before it fails."""
         Path(f"{self.db}.faults").write_text(json.dumps(rules))
 
     def live_cards(self):
@@ -343,9 +460,39 @@ class BoardTest(unittest.TestCase):
         path = Path(self.env["SYSTEMD_LOG"])
         return path.read_text() if path.exists() else ""
 
-    def build(self, *names):
-        for name in names:
-            (self.work() / f"{name}.txt").write_text(f"{name}\n")
+    def workers(self, *jobs):
+        """What each card's worker does when it is assigned: a dict of files to
+        write (None deletes), a shell command, a pair of both, or GOOD."""
+        entries = {}
+        for n, job in enumerate(jobs, 1):
+            if job is GOOD:
+                job = {("one.txt", "two.txt")[n - 1]: ("one\n", "two\n")[n - 1]}
+            files, command = job if isinstance(job, tuple) else (
+                ({}, job) if isinstance(job, str) else (job, ""))
+            entries[n] = {"files": files, "run": command}
+        Path(f"{self.db}.worker").write_text(json.dumps(entries))
+
+    def set_verify(self, n, command):
+        name = ("one", "two")[n - 1]
+        self.plan().write_text(self.plan().read_text().replace(
+            f"- verify: `cat {name}.txt`", f"- verify: `{command}`"))
+
+    def head(self, cwd=None):
+        return self.git("rev-parse", "HEAD", cwd=cwd or self.work()).strip()
+
+    def commits(self, cwd=None, ref="HEAD"):
+        """[[subject, author, *files]] of what the branch adds, oldest first."""
+        log = self.git("log", "--reverse", "--name-only", "--format=%x00%s%n%an <%ae>",
+                       f"main..{ref}", cwd=cwd or self.work())
+        return [[line for line in entry.splitlines() if line]
+                for entry in log.split("\0")[1:]]
+
+    def on_origin(self, branch=BRANCH):
+        return bool(self.git("branch", "--list", branch, cwd=self.origin).strip())
+
+    def gh_pr_calls(self, sub):
+        lines = self.gh_pr_log.read_text().splitlines()
+        return [line for line in lines if line.split()[0] == sub]
 
     def verdicts(self, state):
         return [c["verify_result"] for c in state["cards"]]
@@ -353,22 +500,22 @@ class BoardTest(unittest.TestCase):
     # -- gate: Hermes failures --------------------------------------------
 
     def test_gate_retries_a_failed_assign(self):
+        self.workers(GOOD, GOOD)
         self.release()
-        self.build("one", "two")
-        self.set_status("t_1", "review")
-        self.set_status("t_2", "review")
         self.faults({"^assign t_2": 1})
         self.assertEqual(self.gate()["chain"], "passed")
         self.assertEqual(self.board()["t_2"]["assignee"], "default")
+        self.assertEqual(len(self.commits()), 2)
 
-    def test_gate_keeps_no_verdict_when_assign_keeps_failing(self):
+    def test_an_assign_that_keeps_failing_keeps_the_commit_and_its_pass(self):
+        self.workers(GOOD, GOOD)
         self.release()
-        self.build("one")
-        self.set_status("t_1", "review")
         self.faults({"^assign t_2": 99})
         state = self.gate()
         self.assertEqual(state["chain"], "error")
-        self.assertEqual(self.verdicts(state), ["pending", "pending"])
+        self.assertEqual(self.verdicts(state), ["pass", "pending"])
+        self.assertEqual(len(self.commits()), 1)
+        self.assertFalse(self.on_origin())
 
     def count_card_1_verifies(self):
         """Make card 1's verify leave a mark outside the tree on every run."""
@@ -378,30 +525,28 @@ class BoardTest(unittest.TestCase):
     def test_an_assign_that_landed_is_not_followed_by_a_second_verify(self):
         # The next worker may already be editing the tree the verify reads.
         self.count_card_1_verifies()
+        self.workers(GOOD, GOOD)
         for show_fails_too in (False, True):
             with self.subTest(show_fails_too=show_fails_too):
                 self.ok("push", ID)
                 self.ok("release", ID)
-                first, second = self.live_cards()
-                self.build("one", "two")
-                self.set_status(first, "review")
-                self.set_status(second, "review")
+                _, second = self.live_cards()
                 faults = {f"after ^assign {second} default$": 1}
                 if show_fails_too:
-                    faults[f"^show {second}"] = 1
+                    faults[f"^show {second}"] = [1, 1]
                 self.faults(faults)
                 state = self.gate()
                 self.assertEqual(state["chain"], "passed")
                 self.assertEqual(self.verdicts(state), ["pass", "pass"])
                 runs = (self.work().parent / "verifies").read_text().split()
                 self.assertEqual(runs, ["ran"])
+                self.assertEqual(len(self.commits()), 2)
                 self.ok("drop", ID)
+                self.git("push", "-q", "origin", "--delete", BRANCH)
 
     def test_a_failed_comment_never_turns_a_failed_chain_into_passed(self):
+        self.workers(GOOD, {})  # two.txt is missing
         self.release()
-        self.build("one")
-        self.set_status("t_1", "review")
-        self.set_status("t_2", "review")  # two.txt is missing
         self.faults({"^comment": 1})
         state = self.gate()
         self.assertEqual(state["chain"], "failed")
@@ -481,6 +626,13 @@ class BoardTest(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("timed out", output)
 
+    def test_a_process_verify_leaves_running_cannot_reach_a_later_commit(self):
+        self.set_verify(1, "(sleep 1; echo x > late.txt) >/dev/null 2>&1 & cat one.txt")
+        self.workers(GOOD, ({"two.txt": "two\n"}, "sleep 2"))
+        self.release()
+        self.assertEqual(self.gate()["chain"], "passed")
+        self.assertEqual(self.commits()[1][2:], ["two.txt"])
+
     # -- release: nothing runs unrecorded or ungated -----------------------
 
     def test_release_with_a_lost_reply_stays_recorded_as_released(self):
@@ -542,7 +694,7 @@ class BoardTest(unittest.TestCase):
         self.env["SSH_DROP"] = "remote push"
         self.assertEqual(self.run_board("push", ID).returncode, 1)
         del self.env["SSH_DROP"]
-        self.plan().write_text(PLAN.replace("### Card 1: ", "### Card 1: new "))
+        self.plan().write_text(PLAN.replace("feat: first", "feat: new first"))
         self.ok("push", ID)
         self.assertEqual(len(self.live_cards()), 2)
 
@@ -563,8 +715,8 @@ class BoardTest(unittest.TestCase):
 
     def test_a_changed_title_or_model_is_not_answered_with_the_old_card(self):
         for old, new, field, value in (
-                ("### Card 1: first", "### Card 1: renamed", "title",
-                 f"{ID} 1/2: renamed"),
+                ("### Card 1: feat: first", "### Card 1: feat: renamed", "title",
+                 f"{ID} 1/2: feat: renamed"),
                 ("small@tinkaton", "other@tinkaton", "model_override", "other")):
             self.plan().write_text(PLAN)
             self.ok("push", ID)
@@ -602,47 +754,12 @@ class BoardTest(unittest.TestCase):
         self.assertIn("repeats", proc.stderr)
         self.assertFalse(self.ssh_log.exists())
 
-    # -- pull and close ----------------------------------------------------
+    # -- close and drop ----------------------------------------------------
 
     def finish(self):
+        self.workers(GOOD, GOOD)
         self.release()
-        (self.work() / "one.txt").write_text("one\n")
-        (self.work() / "two.txt").write_text("two\n")
-        (self.work() / "noise.log").write_text("ignored\n")
-        (self.work() / "keep.txt").unlink()
-        self.set_status("t_1", "review")
-        self.set_status("t_2", "review")
-        self.gate()
-
-    def test_pull_writes_changes_and_skips_ignored_files(self):
-        self.finish()
-        out = self.ok("pull", ID)
-        self.assertEqual((self.repo / "one.txt").read_text(), "one\n")
-        self.assertFalse((self.repo / "keep.txt").exists())
-        self.assertFalse((self.repo / "noise.log").exists())
-        self.assertIn("baseline: ", out)
-
-    def test_pull_refuses_an_unfinished_chain(self):
-        self.release()
-        self.assertEqual(self.run_board("pull", ID).returncode, 2)
-
-    def test_pull_refuses_to_overwrite_a_file_committed_since_release(self):
-        self.finish()
-        (self.repo / "keep.txt").write_text("mine\n")
-        self.git("commit", "-qam", "mine")
-        self.assertEqual(self.run_board("pull", ID).returncode, 2)
-        self.assertEqual((self.repo / "keep.txt").read_text(), "mine\n")
-        self.assertFalse((self.repo / "one.txt").exists())
-
-    def test_pull_refuses_to_write_under_local(self):
-        self.finish()
-        (self.work() / ".local").mkdir()
-        (self.work() / ".local" / "TODO.md").write_text("owned\n")
-        self.git("rm", "-q", "--cached", ".gitignore")
-        (self.repo / ".gitignore").unlink()
-        self.git("commit", "-qm", "no ignore")
-        self.assertEqual(self.run_board("pull", ID).returncode, 1)
-        self.assertFalse((self.repo / ".local" / "TODO.md").exists())
+        self.assertEqual(self.gate()["chain"], "passed")
 
     def test_close_stops_the_gate_before_completing_cards(self):
         self.finish()
@@ -672,7 +789,7 @@ class BoardTest(unittest.TestCase):
         first = set(self.board())
         plan = self.repo / ".local" / "todos" / f"{ID}.plan.md"
         text = plan.read_text()
-        plan.write_text(text.replace("### Card 1: ", "### Card 1: new "))
+        plan.write_text(text.replace("feat: first", "feat: new first"))
         self.ok("release", ID)
         cards = self.board()
         self.assertEqual({cards[c]["status"] for c in first}, {"archived"})
@@ -689,9 +806,462 @@ class BoardTest(unittest.TestCase):
         (self.host / "todo-board" / "todo-board").write_text("stale copy")
         self.ok("close", ID)
         self.assertEqual({c["status"] for c in self.board().values()}, {"done"})
-        self.assertEqual(list((self.host / "todo-board").glob("*/work")), [])
+        self.assertEqual(list((self.host / "todo-board").glob("*/demo")), [])
         self.assertFalse(
             (self.repo / ".local" / "todos" / f"{ID}.board.json").exists())
+
+    # -- on only for our GitHub repos --------------------------------------
+
+    def test_an_origin_gh_pr_does_not_serve_means_no_connection(self):
+        self.git("config", "--unset", "remote.origin.url")
+        self.assert_off()
+        for url in ("git@gitlab.com:jnovack/demo", "https://github.com/someone/demo",
+                    "https://github.com.evil.example/jnovack/demo",
+                    "https://github.com/jnovack/demo/extra",
+                    "git@github.com:jnovack/..", "https://github.com/jnovack/."):
+            with self.subTest(url=url):
+                self.set_origin(url)
+                self.assert_off()
+        self.set_origin("https://me:s3cret@github.com/jnovack/demo")
+        self.assert_off()
+        self.assertNotIn("s3cret", self.ok("status"))
+
+    def test_every_form_of_our_github_origin_turns_the_board_on(self):
+        for url in ("git@github.com:jnovack/demo.git", "ssh://git@github.com/jnovack/demo",
+                    "https://github.com/jnovack/demo", "https://github.com/jnovack/demo.git",
+                    "https://github.com/TicklemeOzmo/demo/"):
+            with self.subTest(url=url):
+                self.set_origin(url)
+                self.assertEqual(self.ok("status"), "board: on\n")
+                self.assertEqual(load_board().github_repo(self.repo)[1], "demo")
+
+    # -- release: what is cloned is what was approved ----------------------
+
+    def assert_release_refused(self, reason):
+        proc = self.run_board("release", ID)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn(reason, proc.stderr)
+        self.assertEqual({c["assignee"] for c in self.board().values()}, {None})
+        self.assertEqual(list((self.host / "todo-board").glob("*/")), [])
+
+    def test_release_refuses_a_head_that_is_not_on_origin(self):
+        self.ok("push", ID)
+        self.git("commit", "-q", "--allow-empty", "-m", "local")
+        self.assert_release_refused("is not origin's main")
+
+    def test_release_refuses_when_origin_is_ahead(self):
+        self.ok("push", ID)
+        self.git("commit", "-q", "--allow-empty", "-m", "theirs")
+        self.git("push", "-q", "origin", "main")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.assert_release_refused("is not origin's main")
+
+    def test_release_refuses_a_branch_that_is_already_on_origin(self):
+        self.ok("push", ID)
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+        self.assert_release_refused(f"{BRANCH} already exists")
+
+    def test_release_builds_in_a_fresh_clone_that_gh_pr_accepts(self):
+        self.set_origin("git@github.com:JNovack/demo.git")
+        self.env["GH_PR_REPO"] = "terraform"
+        self.workers(GOOD, GOOD)
+        self.ok("push", ID)
+        key = json.loads(self.board_path().read_text())["key"]
+        stale = self.host / "todo-board" / key / "stale"
+        stale.parent.mkdir()
+        stale.write_text("from an earlier chain\n")
+        self.ok("release", ID)
+        self.assertFalse(stale.exists())
+        clone = self.host / "todo-board" / key / "demo"
+        self.assertEqual(self.work(), clone)
+        self.assertFalse(clone.is_relative_to(self.host / "src"))
+
+        def config(name):
+            return self.git("config", "--local", "--get-all", name,
+                            cwd=clone).split("\n")[:-1]
+        self.assertEqual(config("remote.origin.url"), ["https://github.com/jnovack/demo"])
+        self.assertEqual(config("credential.helper"), ["", "/nonexistent/helper"])
+        self.assertEqual(config("credential.useHttpPath"), ["true"])
+        self.assertEqual(f"{config('user.name')[0]} <{config('user.email')[0]}>", BOT)
+        self.assertEqual(self.git("branch", "--show-current", cwd=clone).strip(), BRANCH)
+        self.assertEqual({c["workspace"] for c in self.board().values()}, {f"dir:{clone}"})
+        record = json.loads(self.board_path().read_text())
+        self.assertEqual((record["branch"], record["baseline"]),
+                         (BRANCH, self.head(self.repo)))
+        self.assertEqual(self.gate()["chain"], "passed")
+
+    def test_a_release_that_cannot_clone_assigns_nothing(self):
+        moved = self.repo.parent / "moved.git"
+        self.git("clone", "-q", "--bare", str(self.origin), str(moved))
+        self.git("push", "-q", str(moved), "+" + self.git(
+            "commit-tree", "-m", "moved", "HEAD^{tree}").strip() + ":refs/heads/main")
+        self.ok("push", ID)
+
+        def unset_email():
+            self.gh_pr.write_text(FAKE_GH_PR.replace("BOT_EMAIL=", "OTHER="))
+        for name, line, env, arrange in (
+                ("repo gh-pr refuses", "gh-pr: REFUSED: 'demo' is not an allowed repo",
+                 {"GHPR_ALLOWED": "other"}, None),
+                ("clone fails", "git clone: fatal:", {"HOST_GIT_CONFIG": str(
+                    self.git_config("missing", self.repo.parent / "none.git"))}, None),
+                ("origin moved", "origin moved", {"HOST_GIT_CONFIG": str(
+                    self.git_config("moved", moved))}, None),
+                ("no BOT_EMAIL", "BOT_EMAIL", {}, unset_email),
+                ("no gh-pr", "cannot read gh-pr", {}, self.gh_pr.unlink)):
+            with self.subTest(name):
+                if arrange:
+                    arrange()
+                with mock.patch.dict(self.env, env):
+                    proc = self.run_board("release", ID)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(line, proc.stderr)
+                self.assertEqual({c["assignee"] for c in self.board().values()}, {None})
+                self.assertFalse(self.released())
+
+    def test_an_unreleased_record_without_a_clone_is_pushed_again(self):
+        self.ok("push", ID)
+        for change in ({"format": None}, {"repo": "jnovack/other"}):
+            with self.subTest(change):
+                old = self.live_cards()
+                board = self.board()
+                for card in old:
+                    board[card]["workspace"] = "dir:/elsewhere/work"
+                self.db.write_text(json.dumps(board))
+                record = json.loads(self.board_path().read_text())
+                self.board_path().write_text(json.dumps(dict(record, **change)))
+                self.ok("release", ID)
+                self.assertEqual({self.board()[c]["status"] for c in old}, {"archived"})
+                cards = list(self.live_cards().values())
+                self.assertEqual([c["workspace"] for c in cards], [f"dir:{self.work()}"] * 2)
+                self.assertEqual([c["assignee"] for c in cards], ["default", None])
+                record = json.loads(self.board_path().read_text())
+                self.board_path().write_text(json.dumps(dict(record, released=False)))
+
+    def test_a_released_record_without_a_clone_can_only_be_dropped(self):
+        self.ok("push", ID)
+        record = json.loads(self.board_path().read_text())
+        del record["format"], record["repo"]
+        self.board_path().write_text(json.dumps(dict(record, released=True)))
+        chain = self.host / "todo-board" / record["key"]
+        (chain / "work").mkdir(parents=True)
+        (chain / "state.json").write_text(json.dumps({"chain": "passed", "cards": []}))
+        self.ssh_log.unlink()
+        for command in ("release", "results", "changes", "close"):
+            proc = self.run_board(command, ID)
+            self.assertEqual(proc.returncode, 2, command)
+            self.assertIn(f"todo-board drop {ID}", proc.stderr)
+        self.assertFalse(self.ssh_log.exists())
+        self.assertTrue(self.board_path().exists() and (chain / "work").exists())
+        self.ok("drop", ID)
+        self.assertEqual(self.live_cards(), {})
+        self.assertFalse(chain.exists() or self.board_path().exists())
+
+    # -- gate: one commit per card, then one PR ----------------------------
+
+    def test_a_chain_is_one_commit_per_card_and_one_pull_request(self):
+        self.workers(GOOD, GOOD)
+        self.release()
+        self.assertNotIn("pr:", self.ok("results", ID))
+        state = self.gate()
+        self.assertEqual((state["chain"], state.get("pr")), ("passed", PR))
+        self.git("fetch", "-q", "origin", BRANCH)
+        self.assertEqual(self.commits(self.repo, "FETCH_HEAD"),
+                         [["feat: first", BOT, "one.txt"], ["feat: second", BOT, "two.txt"]])
+        self.assertEqual((len(self.gh_pr_calls("push")), len(self.gh_pr_calls("pr"))), (1, 1))
+        body = Path(f"{self.gh_pr_log}.body").read_text()
+        for part in (ID, "feat: first", "`cat one.txt`", "feat: second", "`cat two.txt`"):
+            self.assertIn(part, body)
+        out = self.ok("results", ID)
+        for line in (f"branch: {BRANCH}", f"clone: {self.work()}", f"pr: {PR}"):
+            self.assertIn(line + "\n", out)
+
+    def test_nothing_verify_writes_is_ever_committed(self):
+        self.set_verify(1, "echo x > junk.txt; echo x > junk.log; echo edited > keep.txt; "
+                           "echo x > third.txt; git add third.txt; cat one.txt")
+        self.workers(GOOD, {".gitignore": ".local/\n", "two.txt": "two\n"})
+        self.release()
+        self.assertEqual(self.gate()["chain"], "passed")
+        self.assertEqual([c[2:] for c in self.commits()],
+                         [["one.txt"], [".gitignore", "two.txt"]])
+        self.assertEqual({p.name for p in self.work().iterdir()} - {".git"},
+                         {".gitignore", "keep.txt", "one.txt", "two.txt"})
+        self.assertEqual((self.work() / "keep.txt").read_text(), "kept\n")
+
+    def test_verify_leftovers_that_cannot_be_removed_end_the_chain(self):
+        # A retry would stage them.
+        self.set_verify(1, "mkdir d; echo x > d/x; chmod 500 d; cat one.txt")
+        self.workers(GOOD, GOOD)
+        self.release()
+        state = self.gate()
+        (self.work() / "d").chmod(0o700)
+        self.assertEqual(state["chain"], "error")
+        self.assertEqual(self.commits(), [])
+
+    def test_a_card_that_changed_nothing_fails(self):
+        self.plan().write_text(PLAN.replace("`cat one.txt`", "`cat keep.txt`")
+                               .replace("`^one$`", "`^kept$`"))
+        self.workers({}, GOOD)
+        self.release()
+        head = self.head()
+        state = self.gate()
+        self.assertEqual(state["chain"], "failed")
+        self.assertIn("nothing to commit", state["reason"])
+        self.assertEqual(self.head(), head)
+        self.assertEqual(self.gh_pr_calls("push"), [])
+
+    def test_git_run_by_a_worker_or_by_verify_ends_the_chain(self):
+        one = {"one.txt": "one\n"}
+        committed, switched = "a commit the gate did not make", f"not on {BRANCH}"
+        for name, worker, verify, reason in (
+                ("commit", ({}, "echo x > a.txt; git add a.txt; git commit -qm mine; "
+                                "echo one > one.txt"), None, committed),
+                ("switch", (one, "git switch -qc other"), None, switched),
+                ("detach", (one, "git checkout -q --detach"), None, switched),
+                ("verify commits", one, "git commit --allow-empty -qm x; cat one.txt",
+                 committed),
+                ("verify switches", one, "git switch -qc other; cat one.txt", switched)):
+            with self.subTest(name):
+                self.forget()
+                self.plan().write_text(PLAN)
+                if verify:
+                    self.set_verify(1, verify)
+                self.workers(worker, GOOD)
+                self.ok("release", ID)
+                state = self.gate()
+                self.assertEqual(state["chain"], "failed")
+                self.assertIn(reason, state["reason"])
+                self.assertEqual(self.gh_pr_calls("commit"), [])
+                self.assertEqual(self.gh_pr_calls("push"), [])
+                self.assertIsNone(list(self.live_cards().values())[1]["assignee"])
+
+    # -- gate: a git action is never repeated ------------------------------
+
+    def forget(self):
+        """Remove what an earlier subtest's chain left, however it ended."""
+        if self.board_path().exists():
+            self.ok("drop", ID)
+        if self.on_origin():
+            self.git("push", "-q", "origin", "--delete", BRANCH)
+        for path in (self.gh_pr_log, self.db):
+            path.unlink(missing_ok=True)
+
+    def rebuild(self):
+        """Release a chain with good workers."""
+        self.forget()
+        self.workers(GOOD, GOOD)
+        self.ok("release", ID)
+
+    def test_a_refused_gh_pr_call_ends_the_chain_with_its_line(self):
+        for sub, commits in (("commit", 0), ("push", 2), ("pr", 2)):
+            with self.subTest(sub):
+                self.rebuild()
+                with mock.patch.dict(self.env, GHPR_FAIL=sub):
+                    state = self.gate()
+                self.assertEqual(state["chain"], "error")
+                self.assertIn(f"gh-pr: REFUSED: injected {sub}", state["reason"])
+                self.assertEqual(len(self.gh_pr_calls(sub)), 1)
+                self.assertEqual(len(self.commits()), commits)
+
+    def test_a_pr_with_no_url_is_not_reported_as_open(self):
+        self.rebuild()
+        with mock.patch.dict(self.env, GHPR_NO_URL="1"):
+            state = self.gate()
+        self.assertEqual(state["chain"], "error")
+        self.assertIn("no PR URL", state["reason"])
+        out = self.ok("results", ID)
+        self.assertNotIn("pr:", out)
+        self.assertIn("a PR may be", out)
+
+    def test_an_action_with_an_unknown_outcome_is_not_repeated(self):
+        # LOSE: gh-pr acts and its reply is lost. KILL: the gate dies there.
+        for how in ("GHPR_LOSE", "GHPR_KILL"):
+            for sub, commits, unknown in (
+                    ("commit", 1, None), ("push", 2, f"{BRANCH} may be on GitHub"),
+                    ("pr", 2, f"{BRANCH} is on GitHub, and a PR may be")):
+                with self.subTest(how=how, sub=sub):
+                    self.rebuild()
+                    with mock.patch.dict(self.env, {how: sub}):
+                        self.gate(check=how == "GHPR_LOSE")
+                    calls = self.gh_pr_log.read_text()
+                    state = self.gate()
+                    self.assertEqual(state["chain"], "error")
+                    self.assertEqual(self.gh_pr_log.read_text(), calls)
+                    self.assertEqual(len(self.gh_pr_calls(sub)), 1)
+                    self.assertEqual(len(self.commits()), commits)
+                    second = list(self.live_cards().values())[1]
+                    self.assertEqual(second["assignee"], "default" if commits == 2 else None)
+                    results, dropped = self.ok("results", ID), self.ok("drop", ID)
+                    for out in (results, dropped):
+                        if unknown:
+                            self.assertIn(unknown, out)
+                        else:
+                            self.assertNotIn("GitHub", out)
+
+    def test_a_failure_before_the_push_never_reaches_gh_pr(self):
+        self.rebuild()
+        (self.work().parent / "pr-body.md").mkdir()
+        self.assertEqual(self.gate()["chain"], "error")
+        self.assertEqual(self.gh_pr_calls("push") + self.gh_pr_calls("pr"), [])
+
+    def test_a_finished_chain_does_nothing_when_its_gate_restarts(self):
+        for fail, chain in (("", "passed"), ("push", "error")):
+            with self.subTest(chain):
+                self.rebuild()
+                with mock.patch.dict(self.env, GHPR_FAIL=fail):
+                    self.assertEqual(self.gate()["chain"], chain)
+                before = self.gh_pr_log.read_text(), self.log()
+                self.assertEqual(self.gate()["chain"], chain)
+                self.assertEqual((self.gh_pr_log.read_text(), self.log()), before)
+
+    # -- changes: what a switch to the branch would do here ----------------
+
+    def built(self, *names):
+        """Put a branch that adds these files on origin; returns its tip."""
+        clone = self.work()
+        for name in names:
+            path = clone / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("built\n")
+        self.git("add", "-Af", cwd=clone)
+        self.git("commit", "-qm", "built", cwd=clone)
+        self.git("push", "-qf", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=clone)
+        return self.head(clone)
+
+    def test_changes_names_what_needs_approval(self):
+        self.release()
+        base = self.head(self.repo)
+        tip = self.built("a.py")
+        self.assertEqual(self.ok("changes", ID).splitlines(), [
+            f"baseline: {base}", f"branch: {BRANCH}", "default: main", f"tip: {tip}",
+            "changed: a.py"])
+        config = (".claude/s.json", "sub/CLAUDE.md", "Agents.MD", ".clinerules",
+                  ".MCP.json", ".vscode/x", ".envrc", ".codex/c")
+        self.built(*config)
+        out = self.ok("changes", ID).splitlines()[4:]
+        self.assertEqual(sorted(out), sorted(
+            ["changed: a.py", *(f"approve: {name}" for name in config)]))
+
+    def test_changes_shows_a_control_character_escaped(self):
+        self.release()
+        self.built("a\nchanged: b\x1b.py", " .envrc")
+        self.assertIn("changed: a\\nchanged: b\\x1b.py\n", self.ok("changes", ID))
+        self.assertIn("changed:  .envrc\n", self.ok("changes", ID))
+
+    def assert_changes_refused(self, reason):
+        proc = self.run_board("changes", ID)
+        self.assertEqual((proc.returncode, proc.stdout), (2, ""), proc.stderr)
+        self.assertIn(reason, proc.stderr)
+
+    def test_changes_refuses_a_branch_it_must_not_switch_to(self):
+        self.ok("push", ID)
+        self.assert_changes_refused("not released")
+        self.ok("release", ID)
+        self.assert_changes_refused(f"{BRANCH} is not on origin")
+        for name in (".Local/TODO.md", ".local/x"):
+            with self.subTest(name):
+                self.built(name)
+                self.assert_changes_refused("changes .local/")
+                self.git("reset", "-q", "--hard", "HEAD~1", cwd=self.work())
+        tip = self.built("a.py")
+        self.git("branch", BRANCH, "main")
+        self.assert_changes_refused("differs from origin's")
+        self.git("branch", "-qf", BRANCH, tip)
+        self.assertIn("changed: a.py", self.ok("changes", ID))
+
+    def test_changes_screens_what_the_branch_built_even_if_it_landed_here(self):
+        self.release()
+        self.built(".envrc")
+        (self.repo / ".envrc").write_text("built\n")
+        self.git("add", "-f", ".envrc")
+        self.git("commit", "-qm", "landed")
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("approve: .envrc\n", self.ok("changes", ID))
+
+    def test_changes_screens_what_landed_here_since_release(self):
+        # The branch lacks it, so switching to the branch removes it.
+        self.release()
+        self.built("a.py")
+        for name, want in ((".claude/x", "approve"), (".Local/x", "refuse")):
+            with self.subTest(name):
+                (self.repo / name).parent.mkdir(exist_ok=True)
+                (self.repo / name).write_text("landed\n")
+                self.git("add", "-f", name)
+                self.git("commit", "-qm", "landed")
+                self.git("push", "-q", "origin", "main")
+                if want == "approve":
+                    self.assertIn(f"approve: {name}\n", self.ok("changes", ID))
+                else:
+                    self.assert_changes_refused("changes .local/")
+
+    def test_changes_screens_the_commit_it_names_when_origin_moves(self):
+        self.release()
+        later = self.built("a.py", ".envrc")
+        self.git("reset", "-q", "--hard", "HEAD~1", cwd=self.work())
+        tip = self.built("a.py")
+        self.git("push", "-q", "origin", f"{later}:refs/heads/other", cwd=self.work())
+        real = shutil.which("git", path=os.environ["PATH"])
+        wrapper = self.repo.parent / "bin" / "git"
+        wrapper.write_text(f"""#!/bin/sh
+"{real}" "$@" || exit
+case " $* " in *" fetch "*)
+    exec "{real}" --git-dir "{self.origin}" update-ref "refs/heads/{BRANCH}" {later};;
+esac
+""")
+        wrapper.chmod(0o755)
+        out = self.ok("changes", ID)
+        wrapper.unlink()
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin).strip(), later)
+        self.assertEqual(out.splitlines()[3:], [f"tip: {tip}", "changed: a.py"])
+
+    # -- drop and close: what stays, and a removal that fails --------------
+
+    def test_drop_says_what_is_still_on_github(self):
+        for fail, wanted in (("", (PR, BRANCH)), ("pr", (BRANCH,)), ("push", ())):
+            with self.subTest(fail=fail):
+                self.rebuild()
+                with mock.patch.dict(self.env, GHPR_FAIL=fail):
+                    self.gate()
+                chain = self.work().parent
+                out = self.ok("drop", ID)
+                for text in (PR, BRANCH):
+                    (self.assertIn if text in wanted else self.assertNotIn)(text, out)
+                self.assertFalse(chain.exists())
+                self.assertEqual(self.live_cards(), {})
+
+    def test_a_clone_that_cannot_be_removed_keeps_the_record(self):
+        for command, verb in (("close", "complete"), ("drop", "archive")):
+            with self.subTest(command):
+                self.rebuild()
+                self.assertEqual(self.gate()["chain"], "passed")
+                chain = self.work().parent
+                self.work().chmod(0o500)
+                proc = self.run_board(command, ID)
+                self.work().chmod(0o700)
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertTrue(self.board_path().exists() and chain.exists())
+                calls = self.log().count(f"hermes {verb}")
+                out = self.ok(command, ID)
+                self.assertEqual(self.log().count(f"hermes {verb}"), calls)
+                self.assertFalse(chain.exists() or self.board_path().exists())
+                if command == "drop":
+                    self.assertIn(PR, out)
+
+    # -- titles and commands -----------------------------------------------
+
+    def test_push_takes_only_commit_subjects_as_titles(self):
+        for title in ("first", "Feat: x", "feat:x"):
+            self.plan().write_text(PLAN.replace("feat: first", title))
+            proc = self.run_board("push", ID)
+            self.assertEqual(proc.returncode, 2, title)
+            self.assertIn("card 1 title", proc.stderr)
+        self.assertFalse(self.ssh_log.exists())
+        self.plan().write_text(PLAN.replace("feat: first", "fix(a)!: x"))
+        self.ok("push", ID)
+
+    def test_pull_is_not_a_command(self):
+        proc = self.run_board("pull", ID)  # `todo-board pull`
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("Usage: todo-board", proc.stderr)
 
 
 if __name__ == "__main__":

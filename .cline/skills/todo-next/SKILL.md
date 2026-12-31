@@ -41,7 +41,15 @@ python3 ~/.cline/skills/todo-help/scripts/preflight.py --id <ID>
    table order whose plan says `local: yes` and has no board cards, and whose
    prerequisites are retired. Never promote raw/spec'd/planned items.
 2. Require its spec and plan, verify hard dependencies and external prerequisites
-   now, and read project conventions and the affected files. If any remaining
+   now, and read project conventions and the affected files. When
+   `git branch --show-current` prints `todo/<other>` for another item, stop
+   read-only: work done there would be committed to that item's pull request.
+   An ordering note
+   saying the item waits for a pull request to merge is an unmet external
+   prerequisite until the check in
+   [Prerequisite](../../../.claude/docs/README.todo-commands.md#prerequisite)
+   clears it (the link is relative to this skill's real directory, so resolve
+   its symlink first). If any remaining
    dependency or prerequisite is unmet, stop read-only, naming the selected ID
    and the exact blocker, and tell the operator to clear it or invoke
    `/todo-next` with a later ID. Do not re-run selection or choose another item

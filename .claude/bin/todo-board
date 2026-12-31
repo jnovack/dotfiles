@@ -2,20 +2,21 @@
 """Build a TODO plan's cards on a Hermes Kanban board.
 
 Usage: todo-board status
-       todo-board push|release|results|pull|close|drop <ID>
+       todo-board push|release|results|changes|close|drop <ID>
 
-Run it from inside the repo. The board is on only when the machine-local
-config (~/.config/todo-board.json, or $TODO_BOARD_CONFIG) lists this repo:
+Run it from inside the repo. The board is on only when the repo's origin is on
+github.com under jnovack/ or ticklemeozmo/, and the machine-local config
+(~/.config/todo-board.json, or $TODO_BOARD_CONFIG) lists the repo:
 
-    {"ssh": "user@host",                  required
+    {"ssh": "user@host",                  required; the Hermes user
      "repos": ["~/src/demo"],             required; absolute or ~ paths
      "hermes": "~/.local/bin/hermes",     path on the host
      "assignee": "default",               profile that builds a released card
      "default_model": "model-key",        for a card with no model: line
      "default_provider": "lmstudio"}
 
-With no config, or a repo it does not list, nothing here opens a connection:
-the /todo commands are shared with machines that have no Hermes.
+With the board off, nothing here opens a connection: the /todo commands are
+shared with machines that have no Hermes.
 
 Cards come from the plan's "## Cards" section:
 
@@ -23,7 +24,7 @@ Cards come from the plan's "## Cards" section:
 
     Text before the first card goes on every card.
 
-    ### Card 1: title
+    ### Card 1: feat: title            a Conventional Commits subject
 
     - model: model-key@provider          optional
     - verify: `python3 -m unittest t -v`
@@ -34,39 +35,53 @@ Cards come from the plan's "## Cards" section:
 Those three keys are read only from the list directly under the card heading.
 
 A card has no assignee until `release`, and Hermes does not run a card with no
-assignee. `release` copies HEAD to the host, starts the gate there (this same
-file, `remote gate`) and assigns card 1, pushing first when the plan's cards
-changed since the last push. The gate assigns the next card only after the
-current one's verify passes, so a card marked done without working code stops
-the chain.
+assignee. `release` clones the repo from GitHub on the host, starts branch
+todo/<ID> there, starts the gate (this same file, `remote gate`) and assigns
+card 1, pushing first when the plan's cards changed since the last push.
 
-`pull` brings changed files back; `close` stops the gate and marks the cards
-done; `drop` gives up on a chain (cards archived, so the item can be built
-another way). The host runs no git, and nothing here stages or commits.
+The gate runs each finished card's verify itself. A pass becomes one commit,
+and only then is the next card assigned, so a card marked done without working
+code stops the chain. After the last card the gate pushes the branch and opens
+a pull request. Commit, push and pull request go through Hermes's gh-pr, so its
+guards hold.
+
+`changes` lists what the pushed branch would change here, for the checkpoint to
+read before it switches to it. `close` stops the gate and marks the cards done.
+`drop` gives up on a chain (cards archived, so the item can be built another
+way). Both remove the host's clone. Nothing here commits on the workstation.
 
 Exit codes: 0 done (status: always), 1 failed, 2 refused (board off, bad plan,
-dirty tree, chain not finished).
+dirty tree, branch already on origin).
 """
 
-import base64
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
+import signal
 import subprocess
 import sys
-import tarfile
 import time
 
 HOST_DIR = "todo-board"          # under the remote $HOME
 HOST_SCRIPT = f"{HOST_DIR}/todo-board"
 CARD_RE = re.compile(r"^### Card (\d+): (.+)$")
 META_RE = re.compile(r"^- (model|verify|expect):\s*(.+)$")
-SKIP_DIRS = {".git", "__pycache__"}
+# The gate uses a card's title as its commit subject.
+TITLE_RE = re.compile(r"(feat|fix|docs|refactor|test|chore|ci)"
+                      r"(\([^()\s]+\))?!?: \S.*")
+OWNERS = ("jnovack", "ticklemeozmo")
+ORIGIN_RE = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
+                       r"([^/]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?", re.IGNORECASE)
+# Written to every board file. A record without it has cards whose workspace is
+# not the chain's clone.
+BOARD_FORMAT = "clone"
+# Paths that configure an agent or a tool on the machine that checks them out.
+APPROVE = {".claude", ".codex", ".mcp.json", ".vscode", ".envrc", "claude.md",
+           "agents.md"}
+GIT_TIMEOUT = 300                # seconds for one git or gh-pr call
 HERMES_TIMEOUT = 120             # seconds for one `hermes kanban` call
 VERIFY_TIMEOUT = 900             # seconds for one card's verify command
 RULES = """Rules: work only in your current directory. Do not use git or the
@@ -83,20 +98,51 @@ class Failed(Exception):
     """Something broke. Exit 1."""
 
 
-class AssignFailed(Failed):
-    """The gate's assign of the card after card `n` failed; it may have landed."""
-
-    def __init__(self, error, n):
-        super().__init__(str(error))
-        self.n = n
-
-
 class HostError(Failed):
     """The host answered with an error. `live` says a chain is running anyway."""
 
     def __init__(self, message, live=False):
         super().__init__(message)
         self.live = live
+
+
+def run(argv, cwd=None, label="", env=None, data=None, timeout=GIT_TIMEOUT):
+    """The command's stdout, or Failed with the line that says what went wrong."""
+    stdin = {"stdin": subprocess.DEVNULL} if data is None else {"input": data.encode()}
+    try:
+        proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True,
+                              timeout=timeout, check=False, **stdin)
+    except subprocess.TimeoutExpired as error:
+        raise Failed(f"{label}: no reply in {timeout}s") from error
+    except OSError as error:
+        raise Failed(f"{label}: {error}") from error
+    if proc.returncode:
+        lines = (proc.stderr.strip() or proc.stdout.strip()).decode(
+            errors="replace").splitlines()
+        line = next((x for x in lines
+                     if x.startswith(("fatal:", "error:", "gh-pr: REFUSED"))),
+                    lines[-1] if lines else f"exit {proc.returncode}")
+        raise Failed(f"{label}: {line}")
+    # A path git prints need not be UTF-8; it has to survive the round trip.
+    return proc.stdout.decode(errors="surrogateescape")
+
+
+def git(repo, *args):
+    """(exit code, stdout), for a caller that reads the exit code."""
+    proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo,
+                          capture_output=True, check=False)
+    return proc.returncode, proc.stdout
+
+
+def git_out(repo, *args):
+    # Only the final newline goes: in a -z list a space can belong to a path.
+    return run(["git", "-c", "core.quotepath=off", *args], repo, f"git {args[0]}",
+               env=dict(os.environ, GIT_TERMINAL_PROMPT="0")).rstrip("\n")
+
+
+def git_paths(repo, *args):
+    """The paths a git command given -z prints, as a set."""
+    return set(git_out(repo, *args).split("\0")) - {""}
 
 
 # --- workstation -----------------------------------------------------------
@@ -129,7 +175,46 @@ def load_config():
     repo = repo_root()
     if repo not in [Path(r).expanduser().resolve() for r in repos]:
         raise Refused(f"{repo} is not listed in {path}")
+    github_repo(repo)
     return config, repo
+
+
+def github_repo(repo):
+    """(owner, name) of the origin, or Refused: gh-pr serves only our repos."""
+    # Not `git remote get-url`, which applies url.<base>.insteadOf.
+    url = git(repo, "config", "--get", "remote.origin.url")[1].decode(
+        errors="replace").strip()
+    if not url:
+        raise Refused("no origin")
+    found = ORIGIN_RE.fullmatch(url)
+    # The name becomes a directory on the host.
+    if (not found or found[1].lower() not in OWNERS
+            or found[2].lower() in (".", "..", ".git")):
+        # An HTTPS origin can carry a password.
+        url = re.sub(r"//[^/@]*@", "//***@", url)
+        raise Refused(f"origin {url} is not a github.com repo under "
+                      f"{' or '.join(OWNERS)}")
+    return found[1].lower(), found[2]
+
+
+def origin_default(repo):
+    """(branch, sha) of origin's default branch."""
+    out = git_out(repo, "ls-remote", "--symref", "origin", "HEAD")
+    branch = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", out, re.MULTILINE)
+    sha = re.search(r"^([0-9a-f]+)\tHEAD$", out, re.MULTILINE)
+    if not branch or not sha:
+        raise Failed("origin names no default branch")
+    return branch[1], sha[1]
+
+
+def origin_sha(repo, branch):
+    """The commit `branch` is at on origin, or None."""
+    ref = f"refs/heads/{branch}"
+    for line in git_out(repo, "ls-remote", "origin", ref).splitlines():
+        sha, _, name = line.partition("\t")
+        if name == ref:
+            return sha
+    return None
 
 
 def parse_cards(text):
@@ -170,6 +255,9 @@ def parse_cards(text):
     if [c["n"] for c in cards] != list(range(1, len(cards) + 1)):
         raise Refused("card numbers must run 1, 2, 3 ...")
     for card in cards:
+        if not TITLE_RE.fullmatch(card["title"]):
+            raise Refused(f"card {card['n']} title is not a Conventional Commits "
+                          f"subject: {card['title']}")
         for key in ("verify", "expect"):
             if not card.get(key):
                 raise Refused(f"card {card['n']} has no '- {key}:' line")
@@ -230,22 +318,21 @@ def board_file(repo, todo_id):
     return repo / ".local" / "todos" / f"{todo_id}.board.json"
 
 
-def read_board(repo, todo_id):
+def read_board(repo, todo_id, any_format=False):
     path = board_file(repo, todo_id)
     if not path.is_file():
         raise Refused(f"no cards for {todo_id}: run todo-board push {todo_id}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    board = json.loads(path.read_text(encoding="utf-8"))
+    if board["released"] and board.get("format") != BOARD_FORMAT and not any_format:
+        raise Refused(f"{todo_id} was released without a clone, so it has no branch "
+                      f"to certify: todo-board drop {todo_id}, then /todo-plan "
+                      f"{todo_id} or /todo-next {todo_id}")
+    return board
 
 
 def write_board(repo, todo_id, board):
     board_file(repo, todo_id).write_text(json.dumps(board, indent=2) + "\n",
                                          encoding="utf-8")
-
-
-def git(repo, *args):
-    proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo,
-                          capture_output=True, check=False)
-    return proc.returncode, proc.stdout
 
 
 def require_clean(repo):
@@ -281,23 +368,23 @@ def cmd_push(config, repo, todo_id):
         if model and "@" in model:
             model, provider = model.rsplit("@", 1)
         card["model"], card["provider"] = model, provider
+    owner, name = github_repo(repo)
+    board = {"format": BOARD_FORMAT, "repo": f"{owner}/{name}",
+             "key": chain_key(repo, todo_id), "released": False}
     host = Host(config)
     host.install()
     # Written before the host creates anything, a first push included: a lost
     # reply still leaves `drop` a file to work from. The host archives the old
     # cards before creating new ones, so this must not pass for current.
-    write_board(repo, todo_id, {
-        "key": chain_key(repo, todo_id), "released": False, "plan": None,
-        "cards": old.get("cards", [])})
+    write_board(repo, todo_id, dict(board, plan=None, cards=old.get("cards", [])))
     reply = host.call("push", {
-        "key": chain_key(repo, todo_id), "id": todo_id, "cards": cards,
+        "key": board["key"], "id": todo_id, "repo": name, "cards": cards,
         "old_ids": [c["card"] for c in old.get("cards", [])]})
     for card, card_id in zip(cards, reply["ids"]):
         card["card"] = card_id
-    write_board(repo, todo_id, {
-        "key": chain_key(repo, todo_id), "released": False, "plan": digest,
-        "cards": [{k: c.get(k) for k in ("n", "card", "title", "model",
-                                         "verify", "expect")} for c in cards]})
+    write_board(repo, todo_id, dict(board, plan=digest, cards=[
+        {k: c.get(k) for k in ("n", "card", "title", "model", "verify", "expect")}
+        for c in cards]))
     for card in cards:
         print(f"card {card['n']}: {card['card']} unassigned "
               f"({card['model'] or 'profile model'}) {card['title']}")
@@ -309,24 +396,34 @@ def cmd_release(config, repo, todo_id):
     if board.get("released"):
         raise Refused(f"{todo_id} is already released")
     require_clean(repo)
-    # The approval is for the plan as it reads now, so the cards must match it.
-    if board.get("plan") != plan_cards(repo, todo_id)[1]:
+    owner, name = github_repo(repo)
+    branch = f"todo/{todo_id}"
+    # The clone is of origin, so what is reviewed here has to be what is there.
+    git_out(repo, "fetch", "--quiet", "origin")
+    default, tip = origin_default(repo)
+    head = git_out(repo, "rev-parse", "HEAD")
+    if head != tip:
+        raise Refused(f"HEAD {head[:12]} is not origin's {default} {tip[:12]}")
+    if origin_sha(repo, branch):
+        raise Refused(f"{branch} already exists on origin")
+    # The approval is for the plan as it reads now, so the cards must match it,
+    # and their workspace is the clone of this repo.
+    if (board.get("plan") != plan_cards(repo, todo_id)[1]
+            or board.get("format") != BOARD_FORMAT
+            or board.get("repo") != f"{owner}/{name}"):
         cmd_push(config, repo, todo_id)
         board = read_board(repo, todo_id)
-    code, head = git(repo, "rev-parse", "HEAD")
-    code2, archive = git(repo, "archive", "--format=tar", "HEAD")
-    if code or code2:
-        raise Failed("cannot snapshot HEAD (no commit yet?)")
     host = Host(config)
     host.install()
-    host.ssh(f"python3 {HOST_SCRIPT} remote seed {shlex.quote(board['key'])}", archive)
     # Recorded before the host is asked: a reply lost on the way back must not
     # leave a live chain looking unreleased, which push and /todo-next undo.
-    board["released"], board["baseline"] = True, head.decode().strip()
+    board.update(released=True, baseline=head, branch=branch)
     write_board(repo, todo_id, board)
     try:
-        host.call("release", {"key": board["key"], "cards": board["cards"],
-                              "assignee": config.get("assignee", "default")})
+        host.call("release", {
+            "key": board["key"], "id": todo_id, "owner": owner, "repo": name,
+            "branch": branch, "baseline": head, "cards": board["cards"],
+            "assignee": config.get("assignee", "default")})
     except HostError as error:
         if not error.live:
             board["released"] = False
@@ -337,6 +434,21 @@ def cmd_release(config, repo, todo_id):
                      f"recorded as released: todo-board results {todo_id} shows "
                      f"the chain, todo-board drop {todo_id} resets it") from error
     print(f"released {todo_id}: card 1 assigned, gate running")
+
+
+def on_github(state):
+    """What a chain may have left on GitHub, or "". A `doing` mark means gh-pr was
+    asked, or was about to be, and its answer is unknown."""
+    branch, doing = state.get("branch"), state.get("doing")
+    if state.get("pr"):
+        return f"PR {state['pr']} and branch {branch} are on GitHub"
+    if doing == "pr":
+        return f"branch {branch} is on GitHub, and a PR may be: check there"
+    if state.get("pushed"):
+        return f"branch {branch} is on GitHub, with no PR"
+    if doing == "push":
+        return f"branch {branch} may be on GitHub: check there"
+    return ""
 
 
 def cmd_results(config, repo, todo_id):
@@ -350,54 +462,56 @@ def cmd_results(config, repo, todo_id):
         print(f"card {card['n']}: {card['card']} verify={card['verify_result']} "
               f"model={card.get('model') or '-'} tries={card.get('tries', '-')} "
               f"seconds={card.get('seconds', '-')}")
+    print(f"branch: {state['branch']}")
+    print(f"clone: {state['clone']}")
+    if state.get("pr"):
+        print(f"pr: {state['pr']}")
+    elif state["chain"] != "running" and on_github(state):
+        print(f"github: {on_github(state)}")
     if state.get("reason"):
         print(f"reason: {state['reason']}")
     if state.get("output"):
         print("last verify output:", state["output"], sep="\n")
 
 
-def safe_target(repo, name):
-    """The path a pulled file may be written to, or Failed."""
-    parts = Path(name).parts
-    if (not parts or Path(name).is_absolute() or ".." in parts
-            or parts[0] == ".local" or ".git" in parts):
-        raise Failed(f"refusing path from the board: {name}")
-    target = repo / name
-    if not target.resolve().is_relative_to(repo) or target.is_symlink():
-        raise Failed(f"refusing path from the board: {name}")
-    return target
+def shown(path):
+    """The path with nothing in it that could rewrite the terminal line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in path)
 
 
-def cmd_pull(config, repo, todo_id):
+def cmd_changes(config, repo, todo_id):
+    """What switching to the built branch changes here, screened before the
+    switch: a checkout overwrites ignored files silently, and an agent's or a
+    tool's config takes effect the moment it lands."""
     board = read_board(repo, todo_id)
     if not board["released"]:
         raise Refused(f"{todo_id} is not released")
-    host = Host(config)
-    state = host.call("results", {"key": board["key"]})
-    if state["chain"] != "passed":
-        raise Refused(f"chain is {state['chain']}, not passed")
-    require_clean(repo)
-    changed, _ = git(repo, "diff", "--quiet", board["baseline"], "HEAD")
-    reply = host.call("pull", {"key": board["key"]})
-    wanted = []
-    for name, content in reply["files"].items():
-        if git(repo, "check-ignore", "-q", "--", name)[0] != 0:
-            wanted.append((safe_target(repo, name), name, content))
-    deleted = [(safe_target(repo, n), n) for n in reply["deleted"]]
-    if changed:
-        # HEAD moved since release: never overwrite a file that moved with it.
-        for _, name, *_ in wanted + deleted:
-            if git(repo, "diff", "--quiet", board["baseline"], "HEAD", "--", name)[0]:
-                raise Refused(f"{name} changed in HEAD since release")
-    for target, name, content in wanted:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(base64.b64decode(content["data"]))
-        target.chmod(0o755 if content["executable"] else 0o644)
-        print(f"wrote {name}")
-    for target, name in deleted:
-        target.unlink(missing_ok=True)
-        print(f"deleted {name}")
-    print(f"baseline: {board['baseline']}")
+    branch, baseline = board["branch"], board["baseline"]
+    if not origin_sha(repo, branch):
+        raise Refused(f"{branch} is not on origin")
+    tracking = f"refs/remotes/origin/{branch}"
+    git_out(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{tracking}")
+    # What was fetched is what gets screened and switched to, wherever origin's
+    # branch is by now.
+    tip = git_out(repo, "rev-parse", "--verify", f"{tracking}^{{commit}}")
+    code, local = git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    if not code and local.decode().strip() != tip:
+        raise Refused(f"local {branch} differs from origin's")
+    default = origin_default(repo)[0]
+    # From HEAD as well: the switch also undoes what landed here since release.
+    paths = set()
+    for start in (baseline, "HEAD"):
+        paths |= git_paths(repo, "diff", "--name-only", "--no-renames", "-z", start, tip)
+    # The workstation's file system may ignore case.
+    parts = {path: path.casefold().split("/") for path in sorted(paths)}
+    private = [shown(path) for path in parts if parts[path][0] == ".local"]
+    if private:
+        raise Refused(f"{branch} changes .local/: {', '.join(private[:5])}")
+    print(f"baseline: {baseline}", f"branch: {branch}", f"default: {default}",
+          f"tip: {tip}", sep="\n")
+    for path in parts:
+        config_file = any(p in APPROVE or p.startswith(".cline") for p in parts[path])
+        print(f"{'approve' if config_file else 'changed'}: {shown(path)}")
 
 
 def cmd_close(config, repo, todo_id):
@@ -405,15 +519,17 @@ def cmd_close(config, repo, todo_id):
     Host(config).call("close", {"key": board["key"],
                                 "ids": [c["card"] for c in board["cards"]]})
     board_file(repo, todo_id).unlink()
-    print(f"closed {todo_id}: cards done, host copy removed")
+    print(f"closed {todo_id}: cards done, host clone removed")
 
 
 def cmd_drop(config, repo, todo_id):
-    board = read_board(repo, todo_id)
-    Host(config).call("drop", {"key": board["key"],
-                               "ids": [c["card"] for c in board["cards"]]})
+    board = read_board(repo, todo_id, any_format=True)
+    state = Host(config).call("drop", {"key": board["key"],
+                                       "ids": [c["card"] for c in board["cards"]]})
     board_file(repo, todo_id).unlink()
-    print(f"dropped {todo_id}: cards archived, host copy removed")
+    print(f"dropped {todo_id}: cards archived, host clone removed")
+    if on_github(state):
+        print(f"not removed: {on_github(state)}")
 
 
 # --- Hermes host -------------------------------------------------------------
@@ -422,26 +538,55 @@ def root():
     return Path.home() / HOST_DIR
 
 
-def paths(key):
+def chain_dir(key):
+    """A chain's directory: its clone, state.json and pr-body.md."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
         raise Failed("bad chain key")
-    return (root() / key / "base", root() / key / "work", root() / key / "state.json")
+    return root() / key
+
+
+def remove_chain(key):
+    """Raises when something stays behind, so the caller keeps its record and can
+    ask again. state.json goes last: a repeated drop still reads it."""
+    chain = chain_dir(key)
+    if not chain.is_dir():
+        return
+    for path in chain.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+    shutil.rmtree(chain)
 
 
 def hermes(binary, *args, data=None):
+    return run([os.path.expanduser(binary), "kanban", *args], data=data,
+               label=f"hermes kanban {args[0]}", timeout=HERMES_TIMEOUT)
+
+
+def gh_pr_path():
+    return Path.home() / ".hermes/skills/github-pr/scripts/gh-pr"
+
+
+def gh_pr_settings():
+    """The commit identity and credential helper that gh-pr checks for, read from
+    the installed script so the two cannot disagree."""
     try:
-        proc = subprocess.run([os.path.expanduser(binary), "kanban", *args],
-                              input=data, capture_output=True, text=True,
-                              timeout=HERMES_TIMEOUT, check=False)
-    except subprocess.TimeoutExpired as error:
-        raise Failed(f"hermes kanban {args[0]}: no reply in "
-                     f"{HERMES_TIMEOUT}s") from error
+        text = gh_pr_path().read_text(encoding="utf-8")
     except OSError as error:
-        raise Failed(f"hermes kanban {args[0]}: {error}") from error
-    if proc.returncode:
-        lines = (proc.stderr or proc.stdout).strip().splitlines()
-        raise Failed(f"hermes kanban {args[0]}: {lines[-1] if lines else proc.returncode}")
-    return proc.stdout
+        raise Failed(f"cannot read gh-pr: {error}") from error
+    found = {name: value for name, _, value in re.findall(
+        r"^(BOT_NAME|BOT_EMAIL|CREDENTIAL_HELPER)=(['\"])(.+)\2$", text, re.MULTILINE)}
+    for name in ("BOT_NAME", "BOT_EMAIL", "CREDENTIAL_HELPER"):
+        if name not in found:
+            raise Failed(f"{gh_pr_path()} sets no {name}")
+    return found
+
+
+def gh_pr(chain, clone, *args):
+    # gh-pr finds the repo by comparing `pwd -P` with GH_PR_SRC, unless
+    # GH_PR_REPO names one.
+    env = dict(os.environ, GH_PR_SRC=str(chain.resolve()), GIT_TERMINAL_PROMPT="0")
+    env.pop("GH_PR_REPO", None)
+    return run([str(gh_pr_path()), *args], clone, f"gh-pr {args[0]}", env=env)
 
 
 def parse_json(text):
@@ -504,19 +649,10 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def seed(key, data):
-    base, work, _ = paths(key)
-    shutil.rmtree(base.parent, ignore_errors=True)
-    for target in (base, work):
-        target.mkdir(parents=True)
-        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-            archive.extractall(target, filter="data")
-
-
 def ledger(key):
     """The file naming every card a chain may still have on the board. It sits
-    outside the chain's directory, which `seed` empties."""
-    paths(key)  # rejects a key that is not a plain file name
+    outside the chain's directory, which a release empties."""
+    chain_dir(key)  # rejects a key that is not a plain file name
     return root() / f"{key}.cards.json"
 
 
@@ -526,7 +662,7 @@ def ledger_ids(key):
 
 
 def remote_push(p):
-    _, work, _ = paths(p["key"])
+    clone = chain_dir(p["key"]) / p["repo"]
     # The ledger covers cards from a push whose reply never reached the caller.
     archive_cards(p["hermes"], p["old_ids"] + ledger_ids(p["key"]))
     ids, total = [], len(p["cards"])
@@ -535,7 +671,7 @@ def remote_push(p):
             body = "\n\n".join(x for x in (
                 card["shared"], card["body"], f"Verify: {card['verify']}", RULES) if x)
             args = ["create", f"{p['id']} {card['n']}/{total}: {card['title']}",
-                    "--workspace", f"dir:{work}", "--max-runtime", "30m",
+                    "--workspace", f"dir:{clone}", "--max-runtime", "30m",
                     "--created-by", "todo-board", "--body-file", "-", "--json"]
             if card["model"]:
                 args += ["--model", card["model"]]
@@ -564,14 +700,28 @@ def remote_push(p):
 
 
 def remote_release(p):
-    _, work, state_path = paths(p["key"])
-    if not work.is_dir():
-        raise Failed("workspace was not seeded")
-    save(state_path, {
+    settings = gh_pr_settings()
+    chain = chain_dir(p["key"])
+    clone = chain / p["repo"]
+    remove_chain(p["key"])
+    chain.mkdir(parents=True)
+    # `clone -c` also writes each value to the clone's config. The empty helper
+    # discards any the host sets globally: gh-pr accepts only its own.
+    config = ("credential.helper=", f"credential.helper={settings['CREDENTIAL_HELPER']}",
+              "credential.useHttpPath=true", f"user.name={settings['BOT_NAME']}",
+              f"user.email={settings['BOT_EMAIL']}")
+    git_out(chain, "clone", "--quiet", *(x for c in config for x in ("-c", c)),
+            f"https://github.com/{p['owner']}/{p['repo']}", str(clone))
+    gh_pr(chain, clone, "start", p["repo"], p["branch"])
+    if git_out(clone, "rev-parse", "HEAD") != p["baseline"]:
+        raise Failed("origin moved during the release")
+    save(chain / "state.json", {
         "chain": "running", "hermes": p["hermes"], "assignee": p["assignee"],
-        "cards": [{"n": c["n"], "card": c["card"], "verify": c["verify"],
-                   "expect": c["expect"], "verify_result": "pending"}
-                  for c in p["cards"]]})
+        "id": p["id"], "repo": p["repo"], "clone": str(clone),
+        "branch": p["branch"], "head": p["baseline"],
+        "cards": [{"n": c["n"], "card": c["card"], "title": c["title"],
+                   "verify": c["verify"], "expect": c["expect"],
+                   "verify_result": "pending"} for c in p["cards"]]})
     # The gate starts before any card is assigned, so no card can run without
     # one; until the assign lands it only waits.
     start_gate(p["key"])
@@ -597,14 +747,22 @@ def run_verify(card, work):
     command gets no environment beyond what a shell needs."""
     env = {"HOME": str(Path.home()), "PATH": "/usr/local/bin:/usr/bin:/bin",
            "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    proc = subprocess.Popen(["bash", "-c", card["verify"]], cwd=work, env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, start_new_session=True)
     try:
-        proc = subprocess.run(["bash", "-c", card["verify"]], cwd=work, env=env,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=VERIFY_TIMEOUT,
-                              check=False)
+        out = proc.communicate(timeout=VERIFY_TIMEOUT)[0].decode(errors="replace")
     except subprocess.TimeoutExpired:
         return False, f"verify timed out after {VERIFY_TIMEOUT}s"
-    out = proc.stdout.decode(errors="replace")
+    finally:
+        # A process verify leaves running could write after the cleanup, into
+        # the next card's commit.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # nothing left in the group
+        proc.wait()
+        proc.stdout.close()
     passed = proc.returncode == 0 and bool(re.search(card["expect"], out, re.MULTILINE))
     tail = "\n".join(out.strip().splitlines()[-15:])
     if proc.returncode == 0 and not passed:
@@ -619,15 +777,106 @@ def record_run(state, card):
                           for r in runs)
 
 
-def step(state, work):
-    """Advance the chain by at most one card. True while it should keep going."""
+def moved(state, clone):
+    """Why the clone is not where the gate left it, or "". Workers run no git."""
+    # A detached HEAD exits 1 here: an answer, not an error to retry.
+    code, ref = git(clone, "symbolic-ref", "-q", "HEAD")
+    if code or ref.decode().strip() != f"refs/heads/{state['branch']}":
+        return f"the clone is not on {state['branch']}"
+    if git_out(clone, "rev-parse", "HEAD") != state["head"]:
+        return f"{state['branch']} has a commit the gate did not make"
+    return ""
+
+
+def untracked(clone):
+    """Every untracked path, ignored ones included."""
+    return git_paths(clone, "ls-files", "--others", "-z")
+
+
+def verify_staged(card, clone):
+    """Stage the worker's files, then run verify on them."""
+    git_out(clone, "add", "-A")
+    tree = git_out(clone, "write-tree")
+    before = untracked(clone)
+    try:
+        return run_verify(card, clone)
+    finally:
+        # Nothing verify writes may reach this commit or a later one. Ignored
+        # files count: a later card can change .gitignore.
+        git_out(clone, "restore", f"--source={tree}", "--staged", "--worktree",
+                "--", ".")
+        for name in untracked(clone) - before:
+            if name.endswith("/"):  # a repository of its own
+                shutil.rmtree(Path(clone, name))
+            else:
+                Path(clone, name).unlink(missing_ok=True)
+
+
+def fail(state, card, reason, output=""):
+    """End the chain on this card and note why on the board."""
+    card["verify_result"] = "fail"
+    state.update(chain="failed", output=output, reason=reason)
+    note = f"verify failed\n{output}" if output else reason
+    try:
+        hermes(state["hermes"], "comment", card["card"], f"gate: {note}"[:4000])
+    except Failed as error:
+        # The verdict outranks its note: `results` prints both.
+        state["reason"] += f"; not noted on the card: {error}"
+    return False
+
+
+def mark(state, chain, doing):
+    """Save that something is under way that must not be done twice. The mark goes
+    only when its outcome is saved: if the gate fails or dies before that, the
+    chain ends rather than repeat it."""
+    state["doing"] = doing
+    save(chain / "state.json", state)
+
+
+def act(state, chain, verb, *args):
+    """Run a gh-pr action once: it may take effect and still report a failure."""
+    mark(state, chain, verb)
+    return gh_pr(chain, state["clone"], verb, *args)
+
+
+def publish(state, chain):
+    """Push the branch and open its PR."""
+    body = chain / "pr-body.md"
+    body.write_text("\n".join([f"Builds `{state['id']}`, one commit per card.", ""] + [
+        f"- {c['title']}\n  - verify: `{c['verify']}`" for c in state["cards"]]) + "\n",
+                    encoding="utf-8")
+    act(state, chain, "push")
+    state["pushed"] = True  # saved together with the next mark
+    url = re.search(r"https://github\.com/\S+/pull/\d+",
+                    act(state, chain, "pr", str(body)))
+    if not url:
+        raise Failed("gh-pr printed no PR URL")
+    state.update(chain="passed", pr=url[0])
+    del state["doing"]
+    return False
+
+
+def step(state, chain):
+    """Do the chain's next thing. True while it should keep going."""
+    if state["chain"] != "running":
+        return False
+    if state.get("doing"):
+        state.update(chain="error", reason=f"the gate stopped during its "
+                     f"{state['doing']} step; that is not repeated")
+        return False
     if any(c["verify_result"] == "fail" for c in state["cards"]):
         state["chain"] = "failed"
         return False
+    if state.get("assign"):
+        card = next(c for c in state["cards"] if c["n"] == state["assign"])
+        # An assign that reported a failure may have landed.
+        if show(state["hermes"], card["card"]).get("assignee") != state["assignee"]:
+            hermes(state["hermes"], "assign", card["card"], state["assignee"])
+        del state["assign"]
+        return True
     card = next((c for c in state["cards"] if c["verify_result"] == "pending"), None)
     if card is None:
-        state["chain"] = "passed"
-        return False
+        return publish(state, chain)
     task = show(state["hermes"], card["card"])
     card["model"] = task.get("model_override")
     status = task["status"]
@@ -639,57 +888,51 @@ def step(state, work):
     if status not in ("review", "done"):
         return True
     record_run(state, card)
-    following = next((c for c in state["cards"]
-                      if c is not card and c["verify_result"] == "pending"), None)
-    # An assign that reported a failure may have landed. The next card's worker
-    # is then editing the tree, so this card must not be verified again.
-    if (following and state.get("assigning") == card["n"]
-            and show(state["hermes"], following["card"]).get("assignee")
-            == state["assignee"]):
-        card["verify_result"] = "pass"
-        return True
-    passed, output = run_verify(card, work)
-    card["verify_result"] = "pass" if passed else "fail"
+    clone = Path(state["clone"])
+    if reason := moved(state, clone):
+        return fail(state, card, f"card {card['n']}: {reason}")
+    # Marked, because a second try would stage whatever verify left behind.
+    mark(state, chain, "verify")
+    passed, output = verify_staged(card, clone)
+    del state["doing"]
+    if reason := moved(state, clone):
+        return fail(state, card, f"card {card['n']}: {reason}")
     if not passed:
-        state.update(chain="failed", output=output,
-                     reason=f"card {card['n']} is {status} but its verify fails")
-        try:
-            hermes(state["hermes"], "comment", card["card"],
-                   f"gate: verify failed\n{output}"[:4000])
-        except Failed as error:
-            # The verdict outranks its note: `results` prints both.
-            state["reason"] += f"; not noted on the card: {error}"
-        return False
-    if following is None:
-        state["chain"] = "passed"
-        return False
-    try:
-        hermes(state["hermes"], "assign", following["card"], state["assignee"])
-    except Failed as error:
-        raise AssignFailed(error, card["n"]) from error
+        return fail(state, card, f"card {card['n']} is {status} but its verify fails",
+                    output)
+    if git(clone, "diff", "--cached", "--quiet")[0] == 0:
+        return fail(state, card, f"card {card['n']} left nothing to commit")
+    act(state, chain, "commit", card["title"])
+    state["head"] = git_out(clone, "rev-parse", "HEAD")
+    card["verify_result"] = "pass"
+    if card is not state["cards"][-1]:
+        state["assign"] = card["n"] + 1
+    del state["doing"]
     return True
 
 
 def gate(key, interval=15, limit=6 * 3600):
-    _, work, state_path = paths(key)
+    chain = chain_dir(key)
+    state_path = chain / "state.json"
     deadline = time.monotonic() + limit
     errors = 0
     while True:
         state = load(state_path)
         try:
-            again = step(state, work)
+            again = step(state, chain)
             errors = 0
         except Exception as error:  # a gate that dies leaves the chain "running"
-            # Nothing step() changed is kept: a pass stands only once the next
-            # card is assigned, so both are retried.
+            # Back to what is on disk. A commit is saved with its card's pass
+            # before the next card is assigned, so a retry repeats only what
+            # comes after it.
             state = load(state_path)
-            if isinstance(error, AssignFailed):
-                state["assigning"] = error.n
             errors += 1
-            again = errors < 5
+            again = errors < 5 and not state.get("doing")
             if not again:
                 state.update(chain="error", reason=str(error)
                              if isinstance(error, Failed) else repr(error))
+                if "gh-pr: REFUSED" in state["reason"]:
+                    state.pop("doing", None)  # it refuses before it acts
         if again and time.monotonic() > deadline:
             state.update(chain="timeout", reason="the chain did not finish in time")
             again = False
@@ -700,43 +943,16 @@ def gate(key, interval=15, limit=6 * 3600):
 
 
 def remote_results(p):
-    state_path = paths(p["key"])[2]
     # Ask before reading: a gate saves its verdict before it exits.
     status = user_systemd("systemctl", "--user", "is-active",
                           unit(p["key"])).stdout.strip()
-    state = load(state_path)
+    state = load(chain_dir(p["key"]) / "state.json")
     if state["chain"] == "running" and status in ("inactive", "failed"):
         state.update(chain="error", reason="the gate is not running on the host")
     return state
 
 
-def files_under(base):
-    found = {}
-    for path in base.rglob("*"):
-        if SKIP_DIRS & set(path.relative_to(base).parts) or path.suffix == ".pyc":
-            continue
-        if path.is_file() and not path.is_symlink():
-            found[path.relative_to(base).as_posix()] = path
-    return found
-
-
-def remote_pull(p):
-    base, work, _ = paths(p["key"])
-    before, after = files_under(base), files_under(work)
-    files = {}
-    for name, path in sorted(after.items()):
-        data = path.read_bytes()
-        executable = os.access(path, os.X_OK)
-        old = before.get(name)
-        if old and old.read_bytes() == data and os.access(old, os.X_OK) == executable:
-            continue
-        files[name] = {"data": base64.b64encode(data).decode(),
-                       "executable": executable}
-    return {"files": files, "deleted": sorted(set(before) - set(after))}
-
-
 def remote_close(p):
-    base = paths(p["key"])[0]
     # First: a live gate reads a completed card as built and assigns the next.
     stop_gate(p["key"])
     for card_id in p["ids"]:
@@ -745,31 +961,29 @@ def remote_close(p):
             # any moment, and the checkpoint's verdict outranks it.
             hermes(p["hermes"], "complete", card_id,
                    "--summary", "checkpoint passed", "--force")
-    shutil.rmtree(base.parent, ignore_errors=True)
+    remove_chain(p["key"])
     ledger(p["key"]).unlink(missing_ok=True)
     return {}
 
 
 def remote_drop(p):
-    base = paths(p["key"])[0]
     stop_gate(p["key"])
     archive_cards(p["hermes"], p["ids"] + ledger_ids(p["key"]))
-    shutil.rmtree(base.parent, ignore_errors=True)
+    # A chain whose clone failed has no state file.
+    state_path = chain_dir(p["key"]) / "state.json"
+    state = load(state_path) if state_path.is_file() else {}
+    remove_chain(p["key"])
     ledger(p["key"]).unlink(missing_ok=True)
-    return {}
+    return {k: state.get(k) for k in ("branch", "pushed", "pr", "doing")}
 
 
 REMOTE = {"push": remote_push, "release": remote_release,
-          "results": remote_results, "pull": remote_pull, "close": remote_close,
-          "drop": remote_drop}
+          "results": remote_results, "close": remote_close, "drop": remote_drop}
 
 
 def remote(argv):
     if argv[:1] == ["gate"] and len(argv) == 2:
         gate(argv[1], interval=float(os.environ.get("TODO_BOARD_INTERVAL", 15)))
-        return 0
-    if argv[:1] == ["seed"] and len(argv) == 2:
-        seed(argv[1], sys.stdin.buffer.read())
         return 0
     try:
         reply = REMOTE[argv[0]](json.load(sys.stdin))
@@ -780,7 +994,7 @@ def remote(argv):
 
 
 COMMANDS = {"push": cmd_push, "release": cmd_release, "results": cmd_results,
-            "pull": cmd_pull, "close": cmd_close, "drop": cmd_drop}
+            "changes": cmd_changes, "close": cmd_close, "drop": cmd_drop}
 
 
 def main(argv):

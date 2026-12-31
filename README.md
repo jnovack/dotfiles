@@ -225,7 +225,8 @@ Shared personal skills live in `.codex/skills/`:
 
 `$todo-ready TODO=<ID>` is Codex's form of `/todo-ready`: your approval of a
 plan, which also releases the item's cards on a machine with a
-[TODO Kanban board](.claude/docs/README.todo-board.md).
+[TODO Kanban board](.claude/docs/README.todo-board.md). The board builds the
+cards in a clone on the Hermes host, one commit each, and opens a pull request.
 
 You don't type the other three by hand. `/todo-plan` ends with a
 `$todo-design-review` run unless you say "no review". The Claude skill

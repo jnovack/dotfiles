@@ -24,7 +24,7 @@ ordering and reporting. Invalid invocations that stop at a gate stay read-only.
 Read `.local/TODO.md`. Find the row with the given ID.
 
 - If not found: report "ID not found in .local/TODO.md." and stop.
-- If status is `ready`, the plan has a `## Cards` section, and `.local/todos/<id>.board.json` is missing or has `"released": false`: skip to step 4b.
+- If status is `ready`, the plan has a `## Cards` section, and `.local/todos/<id>.board.json` is missing or has `"released": false`: check the external prerequisites as in step 4, then skip to step 4b.
 - Otherwise, if status is `ready`: report "Already marked ready." and stop.
 - If status is `in progress`: report "Item is in progress — execution has started or a checkpoint failed. Finish the work and run `/todo-checkpoint <id>`." Stop.
 - If status is `done`: report "Already done." and stop.
@@ -74,6 +74,13 @@ retire, and `/todo-checkpoint` step 6 re-anchors the dependent's plan when
 each prerequisite retires, dropping it back to `planned` if that changes
 approach, scope, Acceptance Criteria or Constraints.
 
+An ordering note saying the item waits for a pull request to merge is an unmet
+external prerequisite. Check it as
+[Prerequisite](../docs/README.todo-commands.md#prerequisite) says: it needs state
+`MERGED` and the merge commit on the local default branch before the note goes. Until
+then keep a `planned` row `planned`, release nothing for a `ready` one, report the PR
+and stop.
+
 Any other unmet prerequisite still blocks. If one is missing, cyclic,
 external, or an item that is not yet `ready` or is ordered after this one,
 retain `planned`, report the blocker, and stop; readiness does not override
@@ -94,6 +101,8 @@ If a prerequisite is still pending, do not release: the report says to run
 ~/.claude/bin/todo-board release <id>
 ```
 
+The board works in a fresh clone of `origin` and ends in a pull request, so exit 2 also
+means a `HEAD` that is not on `origin`'s default branch, or a `todo/<id>` already there.
 Exit codes and what to do about them are in
 [Release](../docs/README.todo-board.md#release). Put the command's output in
 the report, in place of "Run /todo-next to execute." A released item is built

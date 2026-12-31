@@ -145,7 +145,7 @@ COMMANDS
     Next: /todo-next
     With a Kanban board (~/.config/todo-board.json lists the repo), a
     local: yes plan may carry cards; this releases them and the board
-    builds the item. See docs/README.todo-board.md.
+    builds the item as a pull request. See docs/README.todo-board.md.
 
   /todo-next [id]
     Run the given eligible ready item (or the first eligible one if no ID).

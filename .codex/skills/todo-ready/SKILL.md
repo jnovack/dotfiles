@@ -24,8 +24,8 @@ Find its row in `.local/TODO.md`, then act on its status:
 
 - `planned`: check the gates below.
 - `ready`, the plan has a `## Cards` section, and
-  `.local/todos/<ID>.board.json` is missing or has `"released": false`: go to
-  Release the cards.
+  `.local/todos/<ID>.board.json` is missing or has `"released": false`: check
+  gate 3, then go to Release the cards.
 - `ready` otherwise: report that it is already ready, and stop.
 - `raw` or `spec'd`: report that it needs `/todo-spec` or `/todo-plan`, and
   stop.
@@ -44,6 +44,15 @@ Find its row in `.local/TODO.md`, then act on its status:
    sits above this row. Any other unmet one does (missing, cyclic, external,
    not ready, or ordered later): keep `planned`, report it, and stop.
 
+   An ordering note saying the item waits for a pull request to merge is an
+   unmet external prerequisite. Run `gh pr view <url> --json state,mergeCommit`,
+   requesting approval for the network if the sandbox blocks it. Delete the note
+   only when the state is `MERGED` and
+   `git merge-base --is-ancestor <mergeCommit.oid> <default branch>` exits 0 for
+   the local default branch. Otherwise, a failed query included, keep the note
+   and the status, release nothing, report it and stop. When only the commit is
+   missing locally, ask the user to update the default branch.
+
 Then change this row's status from `planned` to `ready`, reassess priority, and
 reorder the queue under the shared policy. Leave every other row's status as it
 is: never promote an unrelated item or the pending prerequisite.
@@ -54,8 +63,11 @@ Only when the plan has a `## Cards` section and
 `~/.claude/bin/todo-board status` prints `board: on`. With `board: off`, skip
 this section and never contact a host.
 
-With a pending prerequisite, do not release: the copy sent to the board would
-lack its work. Say to run `$todo-ready TODO=<ID>` again after it retires.
+The board builds in a fresh clone of `origin`, one commit per card on
+`todo/<ID>`, and ends in a pull request.
+
+With a pending prerequisite, do not release: the clone would lack its work. Say
+to run `$todo-ready TODO=<ID>` again after it retires.
 
 Otherwise run, from the repository:
 
@@ -69,9 +81,10 @@ cannot be asked for, give the user the command to run and stop. Do not reach the
 host any other way.
 
 - Exit 0: card 1 is assigned and the board builds the item.
-- Exit 2: a refusal, such as an uncommitted tree. Report its line. The row stays
-  `ready`; the user clears the cause and runs this again. Never commit, stash or
-  delete work to clear it.
+- Exit 2: a refusal: an uncommitted tree, a `HEAD` that is not the tip of
+  `origin`'s default branch, or a `todo/<ID>` already on `origin`. Report its
+  line. The row stays `ready`; the user clears the cause and runs this again.
+  Never commit, stash, push or delete anything to clear it.
 - Exit 1: a failure, such as an unreachable host. Report its line.
 
 ## Report
@@ -84,5 +97,6 @@ host any other way.
 - The row's priority and position, any queue changes, and the next eligible
   ready item.
 - When released: that `/todo-checkpoint <ID>` certifies the work once
-  `~/.claude/bin/todo-board results <ID>` shows `chain: passed`. When not
-  released and there are no cards: that `/todo-next <ID>` runs it.
+  `~/.claude/bin/todo-board results <ID>` shows `chain: passed`,
+  which means its pull request was opened. When not released and there are no
+  cards: that `/todo-next <ID>` runs it.

@@ -37,8 +37,8 @@ Read `.local/TODO.md` and check the item's status:
 **An item on the board.** When `.local/todos/<id>.board.json` exists and the item is going
 to be planned again, first run `~/.claude/bin/todo-board drop <id>`
 ([Drop](../docs/README.todo-board.md#drop)): its cards belong to the old plan, and a
-released chain refuses the push in step 6c. Dropping a released chain loses work not yet
-pulled, so ask before it does, in the re-plan question when there is one. If `drop` fails
+released chain refuses the push in step 6c. Dropping a released chain loses commits not
+yet pushed, so ask before it does, in the re-plan question when there is one. If `drop` fails
 or refuses, report its line and stop with the plan unchanged.
 
 ### 2 — Recommend a model
@@ -275,13 +275,16 @@ step 3e already rules the plan out.
 
 Run `~/.claude/bin/todo-board status`. Write no `## Cards` section unless it
 prints `board: on`, and none when the plan's checks cannot run on the Hermes
-host (the `verify` rules in [Cards](../docs/README.todo-board.md#cards)). A plan
+host (the `verify` rules in [Cards](../docs/README.todo-board.md#cards)), or when it
+changes `.github/` (or `templates/` in terraform), which `gh-pr` refuses. A plan
 without cards is judged as a whole, and skips step 6c.
 
 Otherwise add a `## Cards` section before `## DoD Checklist`, in the format and
 under the rules of [Cards](../docs/README.todo-board.md#cards). The cards carry
 the Steps and `## Tests` to a worker that cannot read this plan, so each card
-stands alone. Pick each card's model.
+stands alone. The worker sees `origin`'s default branch, not this working tree. Each
+card becomes one commit, so its title is a Conventional Commits subject and it must
+change a file. Pick each card's model.
 
 Split until every card fits step 3e's budgets and shape rules. The plan's total
 size does not count against a carded plan.

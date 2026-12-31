@@ -14,7 +14,9 @@ place without executing it.
 path. The item's work is normally uncommitted, and the tree often also carries other
 items' or a refactor's uncommitted work and unrelated operator edits. Restore a probe by
 editing back. The one commit allowed is the guarded `git autocommit` in step 5, on PASS
-or WARN. The one `stash` form allowed is exactly `git stash create`, run by this
+or WARN. The one branch change allowed is the `git switch` that
+[Checkpoint](../docs/README.todo-board.md#checkpoint) names for a board item.
+The one `stash` form allowed is exactly `git stash create`, run by this
 orchestrator (never the report-only reviewer) for validation probes the item's spec and
 plan explicitly require, in a freshly created disposable scratch clone. It never touches user work and never
 creates a live-repository `reviewed:` marker.
@@ -85,9 +87,9 @@ they differ.
 ### 1 — Identify the item
 
 **The board's items.** When `.local/todos/<id>.board.json` exists, apply
-[Checkpoint](../docs/README.todo-board.md#checkpoint) with this command: it can
-pull the work before the status check below, and closes the cards on PASS or
-WARN. With no such file, this does not apply.
+[Checkpoint](../docs/README.todo-board.md#checkpoint) with this command. It looks up
+the item's pull request first, can switch to the built branch before the status check
+below, and changes the order of step 5. With no such file, this does not apply.
 
 An ID argument is required. If none was provided: list every row in `.local/TODO.md`
 with status `done` or `in progress`, and every `ready` row that has a board
@@ -212,7 +214,10 @@ new file diffs to nothing otherwise.
 uncommitted change in the tree, so it can carry another item's work, a refactor phase's,
 or unrelated operator edits. Use the plan's Steps and Placement section to separate this
 item's changes from the rest; judge other work only where this item touched it, and
-leave it alone.
+leave it alone. For a board item on the
+[merged path](../docs/README.todo-board.md#merged-path), the change set is the diff from
+the baseline to the PR's merge commit plus this item's local repairs, not everything
+since the baseline. With its PR open, it is every card commit plus the local repairs.
 
 Then spawn **one `general-purpose` subagent, in the foreground**, on the model
 set by the item's `Effort` value from its `.local/TODO.md` row: `sonnet` for
@@ -452,10 +457,8 @@ past, and the operator does not revisit completed items.
 2. **Remove the item's row from `.local/TODO.md` entirely.** Do not set it to `done` and
    leave it in the table.
 
-3. If `.local/todos/<id>.board.json` exists, run
-   `~/.claude/bin/todo-board close <id>`
-   ([Checkpoint](../docs/README.todo-board.md#checkpoint)). Then archive the
-   sidecars — `.local/` is gitignored, so a plain move:
+3. Archive the sidecars — `.local/` is gitignored, so a plain move. Leave
+   `.local/todos/<id>.board.json` in place: item 7 needs it.
 
    ```bash
    mkdir -p .local/completed
@@ -470,6 +473,9 @@ past, and the operator does not revisit completed items.
    the shared policy. Move the retired item's own ordering notes to
    `.local/completed/<id>.retired.md` and leave none behind
    ([Live work only](../docs/README.todo-commands.md#live-work-only)).
+   For a board item whose PR is open, first hold its dependents as
+   [Outcome with the PR open](../docs/README.todo-board.md#outcome-with-the-pr-open)
+   says: the default branch lacks the work until the PR merges.
    Rewrite other items' notes that named it to their current state, from
    verified evidence, for raw/spec'd items too, without promoting their
    statuses. Drop the
@@ -508,8 +514,15 @@ past, and the operator does not revisit completed items.
      alias deletes `.local/COMMIT-MSG.txt` only after a successful commit,
      so the message stays in place: tell the operator to fix the cause,
      then run `git autocommit` themselves. A skipped guard leaves the item
-     in the same state, recovered the same way.
+     in the same state, recovered the same way. A board item has more steps after the
+     commit, so give the runbook for this case from
+     [Checkpoint](../docs/README.todo-board.md#checkpoint).
    - Never commit on FAIL. Failed work stays uncommitted for the retry.
+
+7. **Close the board item**, only if `.local/todos/<id>.board.json` exists and item 6
+   committed or had nothing to commit. Run `~/.claude/bin/todo-board close <id>`, then,
+   with the PR open, `git switch` to the default branch. What a failure of either means
+   is in [Checkpoint](../docs/README.todo-board.md#checkpoint).
 
 **Other rows may cite this ID** — items routinely reference each other for context or
 sequencing. Those references stay valid: the spec and plan are in `.local/completed/`,
@@ -523,13 +536,15 @@ priority escalation; leave dependents blocked and do not execute them.
 ### 6 — Fix ahead: audit and repair the next item's plan
 
 Run this only when the result is PASS or WARN and the step 5 commit succeeded or
-had nothing to commit. Skip it on FAIL (the item goes back to `/todo-next` and the
+had nothing to commit, and for a board item with an open PR once the switch to the
+default branch succeeded. Skip it on FAIL (the item goes back to `/todo-next` and the
 tree is not settled), on a failed commit or one its guard skipped, and when there is
 no target. Say which in the report.
 
 **Targets:** recompute from the reassessed queue: the first eligible `ready` item
 in the table after retirement, plus any
-`planned` or `ready` item whose spec **Dependencies** cites the item just retired.
+`planned` or `ready` item whose spec **Dependencies** cites the item just retired. A row
+held for an unmerged PR is not a target: the default branch lacks the work it depends on.
 
 A plan is written against the tree as it stood at `/todo-plan` time, and `/todo-next`
 dispatches it verbatim. Every item retired since then may have moved a file, renamed a
@@ -616,6 +631,9 @@ verify:
 - **Queue assessment** — priority and position changes and reasons, resolved or remaining blockers, and the next eligible ready item or preparation step.
 - **Confirmation that no target item was executed.**
 - **Blockers and residual risks** — anything left for the operator to decide.
+
+For a board item, end with the operator's runbook from
+[Checkpoint](../docs/README.todo-board.md#checkpoint).
 
 Then name the next command: `/todo-next` after a PASS or WARN (or `/todo-ready <id>`
 first when step 6 moved the next item back to `planned`), or `/todo-next <id>` to retry

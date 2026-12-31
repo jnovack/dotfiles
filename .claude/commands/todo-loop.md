@@ -55,7 +55,10 @@ argument.
 - **The board builds its own items.** A `ready` row that has
   `.local/todos/<id>.board.json` is not eligible, in Preflight or in the cycle
   ([Dispatch](../docs/README.todo-board.md#dispatch)). Skip it, never drop its cards,
-  and name every such row in the printed plan and in the stop report.
+  and name every such row in the printed plan and in the stop report. The loop never
+  builds, retries or checkpoints an item that has that file. Its checkpoint commits on
+  another branch, which the commit and `HEAD` checks below do not fit, so where the loop
+  would reach one it stops and names it.
 - Never edit `.local/TODO.md` statuses by hand. The todo skills own them.
 - **The loop never commits.** `/todo-checkpoint` runs `git autocommit` on PASS or
   WARN, as its own file instructs; that is the only commit in a run. Never run
@@ -150,6 +153,7 @@ take the first row of this table that matches.
 
 | State at start | Begin at |
 | --- | --- |
+| A `done` or `in progress` row that has `.local/todos/<id>.board.json` | Stop and name it: the operator runs `/todo-checkpoint <id>`, or `/todo-next <id>` when its plan has `## Corrections` |
 | No `done` or `in progress` row, and the tree is clean | Step 1 |
 | More than one `done` or `in progress` row | Stop and list them |
 | One `done` or `in progress` row, and the liveness check finds a live agent for it | Stop. Another session is still working the item, and taking it over would race that agent's writes to the tree |
@@ -222,6 +226,8 @@ checkpoint. Select's gate alone misses those entry points, and a checkpoint's
 2. **Files.** `.local/todos/<ID>.spec.md` and `.local/todos/<ID>.plan.md` exist, and
    neither `.local/completed/<ID>.spec.md` nor `.local/completed/<ID>.plan.md` does.
    A stale archive must not satisfy a later retirement check.
+   `.local/todos/<ID>.board.json` does not exist either: if it does, stop and name the
+   item, because the board builds it.
 3. **Loop safety.** `~/.claude/bin/plan-loop-check .local/todos/<ID>.plan.md` passes.
    On failure, stop quoting every `FAIL` line, as in Select.
 4. **Snapshot.** Write "Status snapshot" to `<sp>/todo-status-base.txt` and require
@@ -431,7 +437,9 @@ a spawn was required, not when the command legitimately skips it.
 1. **Select.** Re-read `.local/TODO.md`.
    - If this run has already retired `--max-items` items → stop: limit reached.
    - Take the first eligible `ready` item in the table, using `/todo-next`'s
-     own eligibility rules (dependencies satisfied, no external blocker). A row
+     own eligibility rules (dependencies satisfied, no external blocker, and an
+     unmerged pull request is one:
+     [Prerequisite](../docs/README.todo-commands.md#prerequisite)). A row
      with a board file is skipped, not eligible.
    - None eligible → stop: queue drained. Name the first item that is not
      `ready` and the preparation step it needs, such as `/todo-ready <id>`, and

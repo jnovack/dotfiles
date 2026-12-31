@@ -43,6 +43,11 @@ returned `policy` file.
    prerequisite to retire. Missing IDs, cycles, external blockers, later
    prerequisites and earlier items still needing preparation block readiness;
    retain `planned` and report them.
+   An ordering note saying the item waits for a pull request to merge is an
+   external blocker until the check in
+   [Prerequisite](../../../.claude/docs/README.todo-commands.md#prerequisite)
+   clears it (the link is relative to this skill's real directory, so resolve its
+   symlink first). Run that check before any tracker write.
 4. Change only this item's `planned` status to `ready`, then reassess queue
    priority/order without promoting any prerequisite or unrelated item.
 
