@@ -233,9 +233,10 @@ You don't type the other three by hand. `/todo-plan` ends with a
 phase or a handoff ("hand off to codex", "have codex prep it", "pass to
 codex"). It picks the skill for the current boundary: `$todo-design-review`
 after `/todo-plan`, `$todo-closeout` after a passing `/todo-checkpoint`, or
-`$refactor-handoff` before `/refactor-next`. Then it runs `codex exec` in a
-haiku subagent and verifies the result. Design-review questions come back to
-you, and your answers resume the same Codex session.
+`$refactor-handoff` before `/refactor-next`. Then it runs `codex exec` through
+`~/.claude/bin/codex-run` as a background command and verifies the result.
+Design-review questions come back to you, and your answers resume the same
+Codex session.
 
 `sync.sh` also runs `sync-skills.sh`, which links each skill into
 `${CODEX_HOME:-$HOME/.codex}/skills` (override with `DOTFILES_SKILLS_DIR`). It

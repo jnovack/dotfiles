@@ -34,6 +34,13 @@ Read `.local/TODO.md` and check the item's status:
   ([One item, one plan](../docs/README.todo-commands.md#one-item-one-plan)): say the item
   waits on the operator, and stop.
 
+**An item on the board.** When `.local/todos/<id>.board.json` exists and the item is going
+to be planned again, first run `~/.claude/bin/todo-board drop <id>`
+([Drop](../docs/README.todo-board.md#drop)): its cards belong to the old plan, and a
+released chain refuses the push in step 6c. Dropping a released chain loses work not yet
+pulled, so ask before it does, in the re-plan question when there is one. If `drop` fails
+or refuses, report its line and stop with the plan unchanged.
+
 ### 2 — Recommend a model
 
 Choose based on the complexity described in the spec:
@@ -416,6 +423,12 @@ Give it the plan file, the spec file, and the repo root, with these jobs:
    eligibility rules stay whole-plan. A miss is fixed in the plan (an oversized
    card is split) or turns the field to `no — <rule>`, which removes the
    `## Cards` section.
+
+9. **Check the cards**, when the plan has `## Cards`. A worker sees only the
+   shared preamble and its own card: report any card that depends on the plan,
+   the spec or another card's text. Report any `verify` and `expect` pair that
+   an empty run can pass, such as zero tests collected, or a check that already
+   holds before the card's work is done.
 
 Tell it that an empty report is an acceptable outcome, that it must not edit any
 file, and that it must not propose a different approach — the approach was

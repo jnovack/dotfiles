@@ -31,16 +31,18 @@ Cards come from the plan's "## Cards" section:
 
     What to change, read and test.
 
-A card has no assignee until `release`, and Hermes does not run a card with no
-assignee. `release` copies HEAD to the host, assigns card 1 and starts the
-gate there (this same file, `remote gate`), pushing first when the plan's
-cards changed since the last push. The gate assigns the next card
-only after the current one's verify passes, so a card marked done without
-working code stops the chain.
+Those three keys are read only from the list directly under the card heading.
 
-`pull` brings changed files back; `close` marks the cards done; `drop` gives
-up on a chain (cards archived, so the item can be built another way). The host
-runs no git, and nothing here stages or commits.
+A card has no assignee until `release`, and Hermes does not run a card with no
+assignee. `release` copies HEAD to the host, starts the gate there (this same
+file, `remote gate`) and assigns card 1, pushing first when the plan's cards
+changed since the last push. The gate assigns the next card only after the
+current one's verify passes, so a card marked done without working code stops
+the chain.
+
+`pull` brings changed files back; `close` stops the gate and marks the cards
+done; `drop` gives up on a chain (cards archived, so the item can be built
+another way). The host runs no git, and nothing here stages or commits.
 
 Exit codes: 0 done (status: always), 1 failed, 2 refused (board off, bad plan,
 dirty tree, chain not finished).
@@ -65,6 +67,8 @@ HOST_SCRIPT = f"{HOST_DIR}/todo-board"
 CARD_RE = re.compile(r"^### Card (\d+): (.+)$")
 META_RE = re.compile(r"^- (model|verify|expect):\s*(.+)$")
 SKIP_DIRS = {".git", "__pycache__"}
+HERMES_TIMEOUT = 120             # seconds for one `hermes kanban` call
+VERIFY_TIMEOUT = 900             # seconds for one card's verify command
 RULES = """Rules: work only in your current directory. Do not use git or the
 network. Do not change an expected value in a test. Run the Verify command.
 When it passes, finish with kanban_request_review, not kanban_complete. If it
@@ -77,6 +81,22 @@ class Refused(Exception):
 
 class Failed(Exception):
     """Something broke. Exit 1."""
+
+
+class AssignFailed(Failed):
+    """The gate's assign of the card after card `n` failed; it may have landed."""
+
+    def __init__(self, error, n):
+        super().__init__(str(error))
+        self.n = n
+
+
+class HostError(Failed):
+    """The host answered with an error. `live` says a chain is running anyway."""
+
+    def __init__(self, message, live=False):
+        super().__init__(message)
+        self.live = live
 
 
 # --- workstation -----------------------------------------------------------
@@ -123,20 +143,28 @@ def parse_cards(text):
             continue
         if inside:
             section.append((line, fence))
-    shared, cards = [], []
+    shared, cards, listing = [], [], False
     for line, fenced in section:
         heading = None if fenced else CARD_RE.match(line)
         if heading:
             cards.append({"n": int(heading[1]), "title": heading[2].strip(),
                           "body": []})
+            listing = True
         elif not cards:
             shared.append(line)
         else:
-            meta = None if fenced else META_RE.match(line)
+            card = cards[-1]
+            meta = META_RE.match(line) if listing and not fenced else None
             if meta:
-                cards[-1][meta[1]] = meta[2].strip().strip("`")
+                if meta[1] in card:
+                    raise Refused(f"card {card['n']} repeats its '- {meta[1]}:' line")
+                card[meta[1]] = meta[2].strip().strip("`")
             else:
-                cards[-1]["body"].append(line)
+                # Blank lines may precede the list; anything after it is the
+                # worker's text, which may hold bullets that look like keys.
+                listing = (listing and not line.strip()
+                           and not {"model", "verify", "expect"} & card.keys())
+                card["body"].append(line)
     if not cards:
         raise Refused("the plan has no '## Cards' section with '### Card N:' entries")
     if [c["n"] for c in cards] != list(range(1, len(cards) + 1)):
@@ -189,7 +217,7 @@ class Host:
         except ValueError as error:
             raise Failed(f"host {op}: unreadable reply") from error
         if "error" in reply:
-            raise Failed(f"host {op}: {reply['error']}")
+            raise HostError(f"host {op}: {reply['error']}", reply.get("live", False))
         return reply
 
 
@@ -255,6 +283,12 @@ def cmd_push(config, repo, todo_id):
         card["model"], card["provider"] = model, provider
     host = Host(config)
     host.install()
+    # Written before the host creates anything, a first push included: a lost
+    # reply still leaves `drop` a file to work from. The host archives the old
+    # cards before creating new ones, so this must not pass for current.
+    write_board(repo, todo_id, {
+        "key": chain_key(repo, todo_id), "released": False, "plan": None,
+        "cards": old.get("cards", [])})
     reply = host.call("push", {
         "key": chain_key(repo, todo_id), "id": todo_id, "cards": cards,
         "old_ids": [c["card"] for c in old.get("cards", [])]})
@@ -286,10 +320,22 @@ def cmd_release(config, repo, todo_id):
     host = Host(config)
     host.install()
     host.ssh(f"python3 {HOST_SCRIPT} remote seed {shlex.quote(board['key'])}", archive)
-    host.call("release", {"key": board["key"], "cards": board["cards"],
-                          "assignee": config.get("assignee", "default")})
+    # Recorded before the host is asked: a reply lost on the way back must not
+    # leave a live chain looking unreleased, which push and /todo-next undo.
     board["released"], board["baseline"] = True, head.decode().strip()
     write_board(repo, todo_id, board)
+    try:
+        host.call("release", {"key": board["key"], "cards": board["cards"],
+                              "assignee": config.get("assignee", "default")})
+    except HostError as error:
+        if not error.live:
+            board["released"] = False
+            write_board(repo, todo_id, board)
+        raise
+    except Failed as error:
+        raise Failed(f"{error}; the release may have reached the host, so it is "
+                     f"recorded as released: todo-board results {todo_id} shows "
+                     f"the chain, todo-board drop {todo_id} resets it") from error
     print(f"released {todo_id}: card 1 assigned, gate running")
 
 
@@ -383,8 +429,15 @@ def paths(key):
 
 
 def hermes(binary, *args, data=None):
-    proc = subprocess.run([os.path.expanduser(binary), "kanban", *args], input=data,
-                          capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run([os.path.expanduser(binary), "kanban", *args],
+                              input=data, capture_output=True, text=True,
+                              timeout=HERMES_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise Failed(f"hermes kanban {args[0]}: no reply in "
+                     f"{HERMES_TIMEOUT}s") from error
+    except OSError as error:
+        raise Failed(f"hermes kanban {args[0]}: {error}") from error
     if proc.returncode:
         lines = (proc.stderr or proc.stdout).strip().splitlines()
         raise Failed(f"hermes kanban {args[0]}: {lines[-1] if lines else proc.returncode}")
@@ -397,6 +450,45 @@ def parse_json(text):
     if not start:
         raise Failed("hermes kanban: no JSON in reply")
     return json.JSONDecoder().raw_decode(text[start.start():])[0]
+
+
+def show(binary, card_id):
+    return parse_json(hermes(binary, "show", card_id, "--json"))["task"]
+
+
+def archive_cards(binary, ids):
+    """Archive what is not archived yet, so a repeat after a failure is safe."""
+    for card_id in dict.fromkeys(ids):
+        if show(binary, card_id)["status"] != "archived":
+            hermes(binary, "archive", card_id)
+
+
+def unit(key):
+    return f"todo-board-{key}"
+
+
+def user_systemd(*command):
+    """Run a systemd user command; an ssh session may not name the user bus."""
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    return subprocess.run(command, env=env, capture_output=True, text=True,
+                          check=False)
+
+
+def start_gate(key):
+    try:
+        proc = user_systemd(
+            "systemd-run", "--user", "--collect", f"--unit={unit(key)}",
+            sys.executable, str(Path(__file__).resolve()), "remote", "gate", key)
+    except OSError as error:
+        raise Failed(f"cannot start the gate: {error}") from error
+    if proc.returncode:
+        raise Failed(f"cannot start the gate: {proc.stderr.strip()}")
+
+
+def stop_gate(key):
+    # The gate may already have exited; a failure here is not an error.
+    user_systemd("systemctl", "--user", "stop", unit(key))
 
 
 def save(path, state):
@@ -421,24 +513,53 @@ def seed(key, data):
             archive.extractall(target, filter="data")
 
 
+def ledger(key):
+    """The file naming every card a chain may still have on the board. It sits
+    outside the chain's directory, which `seed` empties."""
+    paths(key)  # rejects a key that is not a plain file name
+    return root() / f"{key}.cards.json"
+
+
+def ledger_ids(key):
+    path = ledger(key)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
 def remote_push(p):
     _, work, _ = paths(p["key"])
-    if p["old_ids"]:
-        hermes(p["hermes"], "archive", *p["old_ids"])
+    # The ledger covers cards from a push whose reply never reached the caller.
+    archive_cards(p["hermes"], p["old_ids"] + ledger_ids(p["key"]))
     ids, total = [], len(p["cards"])
-    for card in p["cards"]:
-        body = "\n\n".join(x for x in (
-            card["shared"], card["body"], f"Verify: {card['verify']}", RULES) if x)
-        digest = hashlib.sha256(body.encode()).hexdigest()[:8]
-        args = ["create", f"{p['id']} {card['n']}/{total}: {card['title']}",
-                "--workspace", f"dir:{work}", "--max-runtime", "30m",
-                "--created-by", "todo-board", "--body-file", "-", "--json",
-                "--idempotency-key", f"{p['key']}-{card['n']}-{digest}"]
-        if card["model"]:
-            args += ["--model", card["model"]]
-            if card["provider"]:
-                args += ["--provider", card["provider"]]
-        ids.append(parse_json(hermes(p["hermes"], *args, data=body))["id"])
+    try:
+        for card in p["cards"]:
+            body = "\n\n".join(x for x in (
+                card["shared"], card["body"], f"Verify: {card['verify']}", RULES) if x)
+            args = ["create", f"{p['id']} {card['n']}/{total}: {card['title']}",
+                    "--workspace", f"dir:{work}", "--max-runtime", "30m",
+                    "--created-by", "todo-board", "--body-file", "-", "--json"]
+            if card["model"]:
+                args += ["--model", card["model"]]
+                if card["provider"]:
+                    args += ["--provider", card["provider"]]
+            # Over everything the card is made of: Hermes answers a repeated
+            # key with the existing card, whatever else the call asks for.
+            digest = hashlib.sha256(json.dumps([args, body]).encode()).hexdigest()[:8]
+            args += ["--idempotency-key", f"{p['key']}-{card['n']}-{digest}"]
+            try:
+                out = hermes(p["hermes"], *args, data=body)
+            except Failed:
+                # A call that failed may still have stored its card; the same
+                # key returns that card, so its ID is not lost.
+                out = hermes(p["hermes"], *args, data=body)
+            ids.append(parse_json(out)["id"])
+            save(ledger(p["key"]), ids)
+    except Exception:
+        # The caller never learns these IDs, so they are taken down here.
+        try:
+            archive_cards(p["hermes"], ids)
+        except Failed:
+            pass  # the ledger still names them, for the next push or drop
+        raise
     return {"ids": ids}
 
 
@@ -451,17 +572,23 @@ def remote_release(p):
         "cards": [{"n": c["n"], "card": c["card"], "verify": c["verify"],
                    "expect": c["expect"], "verify_result": "pending"}
                   for c in p["cards"]]})
-    hermes(p["hermes"], "assign", p["cards"][0]["card"], p["assignee"])
-    env = dict(os.environ)
-    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    proc = subprocess.run(
-        ["systemd-run", "--user", "--collect", f"--unit=todo-board-{p['key']}",
-         sys.executable, str(Path(__file__).resolve()), "remote", "gate", p["key"]],
-        env=env, capture_output=True, text=True, check=False)
-    if proc.returncode:
-        # Without a gate nothing may run: take the assignee back.
-        hermes(p["hermes"], "assign", p["cards"][0]["card"], "none")
-        raise Failed(f"cannot start the gate: {proc.stderr.strip()}")
+    # The gate starts before any card is assigned, so no card can run without
+    # one; until the assign lands it only waits.
+    start_gate(p["key"])
+    first = p["cards"][0]["card"]
+    try:
+        hermes(p["hermes"], "assign", first, p["assignee"])
+    except Failed as error:
+        try:
+            # A call that failed may still have assigned the card.
+            hermes(p["hermes"], "assign", first, "none")
+        except Failed:
+            return {"error": f"{error}; card 1 may be assigned, so the gate "
+                             "stays on and the item is recorded as released: if "
+                             "card 1 does not start, run todo-board drop, then "
+                             "todo-board release", "live": True}
+        stop_gate(p["key"])
+        raise
     return {}
 
 
@@ -473,9 +600,10 @@ def run_verify(card, work):
     try:
         proc = subprocess.run(["bash", "-c", card["verify"]], cwd=work, env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=900, check=False)
+                              stderr=subprocess.STDOUT, timeout=VERIFY_TIMEOUT,
+                              check=False)
     except subprocess.TimeoutExpired:
-        return False, "verify timed out after 900s"
+        return False, f"verify timed out after {VERIFY_TIMEOUT}s"
     out = proc.stdout.decode(errors="replace")
     passed = proc.returncode == 0 and bool(re.search(card["expect"], out, re.MULTILINE))
     tail = "\n".join(out.strip().splitlines()[-15:])
@@ -493,11 +621,14 @@ def record_run(state, card):
 
 def step(state, work):
     """Advance the chain by at most one card. True while it should keep going."""
+    if any(c["verify_result"] == "fail" for c in state["cards"]):
+        state["chain"] = "failed"
+        return False
     card = next((c for c in state["cards"] if c["verify_result"] == "pending"), None)
     if card is None:
         state["chain"] = "passed"
         return False
-    task = parse_json(hermes(state["hermes"], "show", card["card"], "--json"))["task"]
+    task = show(state["hermes"], card["card"])
     card["model"] = task.get("model_override")
     status = task["status"]
     if status in ("blocked", "archived"):
@@ -508,19 +639,34 @@ def step(state, work):
     if status not in ("review", "done"):
         return True
     record_run(state, card)
+    following = next((c for c in state["cards"]
+                      if c is not card and c["verify_result"] == "pending"), None)
+    # An assign that reported a failure may have landed. The next card's worker
+    # is then editing the tree, so this card must not be verified again.
+    if (following and state.get("assigning") == card["n"]
+            and show(state["hermes"], following["card"]).get("assignee")
+            == state["assignee"]):
+        card["verify_result"] = "pass"
+        return True
     passed, output = run_verify(card, work)
     card["verify_result"] = "pass" if passed else "fail"
     if not passed:
         state.update(chain="failed", output=output,
                      reason=f"card {card['n']} is {status} but its verify fails")
-        hermes(state["hermes"], "comment", card["card"],
-               f"gate: verify failed\n{output}"[:4000])
+        try:
+            hermes(state["hermes"], "comment", card["card"],
+                   f"gate: verify failed\n{output}"[:4000])
+        except Failed as error:
+            # The verdict outranks its note: `results` prints both.
+            state["reason"] += f"; not noted on the card: {error}"
         return False
-    following = next((c for c in state["cards"] if c["verify_result"] == "pending"), None)
     if following is None:
         state["chain"] = "passed"
         return False
-    hermes(state["hermes"], "assign", following["card"], state["assignee"])
+    try:
+        hermes(state["hermes"], "assign", following["card"], state["assignee"])
+    except Failed as error:
+        raise AssignFailed(error, card["n"]) from error
     return True
 
 
@@ -533,11 +679,17 @@ def gate(key, interval=15, limit=6 * 3600):
         try:
             again = step(state, work)
             errors = 0
-        except Failed as error:
+        except Exception as error:  # a gate that dies leaves the chain "running"
+            # Nothing step() changed is kept: a pass stands only once the next
+            # card is assigned, so both are retried.
+            state = load(state_path)
+            if isinstance(error, AssignFailed):
+                state["assigning"] = error.n
             errors += 1
             again = errors < 5
             if not again:
-                state.update(chain="error", reason=str(error))
+                state.update(chain="error", reason=str(error)
+                             if isinstance(error, Failed) else repr(error))
         if again and time.monotonic() > deadline:
             state.update(chain="timeout", reason="the chain did not finish in time")
             again = False
@@ -548,7 +700,14 @@ def gate(key, interval=15, limit=6 * 3600):
 
 
 def remote_results(p):
-    return load(paths(p["key"])[2])
+    state_path = paths(p["key"])[2]
+    # Ask before reading: a gate saves its verdict before it exits.
+    status = user_systemd("systemctl", "--user", "is-active",
+                          unit(p["key"])).stdout.strip()
+    state = load(state_path)
+    if state["chain"] == "running" and status in ("inactive", "failed"):
+        state.update(chain="error", reason="the gate is not running on the host")
+    return state
 
 
 def files_under(base):
@@ -578,26 +737,25 @@ def remote_pull(p):
 
 def remote_close(p):
     base = paths(p["key"])[0]
+    # First: a live gate reads a completed card as built and assigns the next.
+    stop_gate(p["key"])
     for card_id in p["ids"]:
-        task = parse_json(hermes(p["hermes"], "show", card_id, "--json"))["task"]
-        if task["status"] not in ("done", "archived"):
+        if show(p["hermes"], card_id)["status"] not in ("done", "archived"):
             # --force: Hermes's own reviewer can claim a card in review at
             # any moment, and the checkpoint's verdict outranks it.
             hermes(p["hermes"], "complete", card_id,
                    "--summary", "checkpoint passed", "--force")
     shutil.rmtree(base.parent, ignore_errors=True)
+    ledger(p["key"]).unlink(missing_ok=True)
     return {}
 
 
 def remote_drop(p):
     base = paths(p["key"])[0]
-    env = dict(os.environ)
-    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    # The gate may already have exited; a failure here is not an error.
-    subprocess.run(["systemctl", "--user", "stop", f"todo-board-{p['key']}"],
-                   env=env, capture_output=True, check=False)
-    hermes(p["hermes"], "archive", *p["ids"])
+    stop_gate(p["key"])
+    archive_cards(p["hermes"], p["ids"] + ledger_ids(p["key"]))
     shutil.rmtree(base.parent, ignore_errors=True)
+    ledger(p["key"]).unlink(missing_ok=True)
     return {}
 
 

@@ -9,6 +9,12 @@ This is the user's approval of a plan. Invoking it for an item is the approval:
 check the gates, set the status, and release the cards if there are any. Do not
 review, rewrite or implement the plan.
 
+Before changing the tracker, read and apply
+[Priority and order](../../../.claude/docs/README.todo-commands.md#priority-and-order).
+The link is relative to this skill's real directory, so resolve its symlink
+first. It defines the table, priority assessment, dependency checks, ordering
+and reporting. A run that stops at a gate stays read-only.
+
 ## Find the item
 
 Prefer `TODO=<ID>`. Without an ID, use the item the conversation already names,
@@ -17,7 +23,8 @@ and otherwise ask which one. Never pick an item for the user.
 Find its row in `.local/TODO.md`, then act on its status:
 
 - `planned`: check the gates below.
-- `ready`, and `.local/todos/<ID>.board.json` has `"released": false`: go to
+- `ready`, the plan has a `## Cards` section, and
+  `.local/todos/<ID>.board.json` is missing or has `"released": false`: go to
   Release the cards.
 - `ready` otherwise: report that it is already ready, and stop.
 - `raw` or `spec'd`: report that it needs `/todo-spec` or `/todo-plan`, and
@@ -37,8 +44,9 @@ Find its row in `.local/TODO.md`, then act on its status:
    sits above this row. Any other unmet one does (missing, cyclic, external,
    not ready, or ordered later): keep `planned`, report it, and stop.
 
-Then change only this row's status from `planned` to `ready`. Leave the other
-rows, columns and order as they are.
+Then change this row's status from `planned` to `ready`, reassess priority, and
+reorder the queue under the shared policy. Leave every other row's status as it
+is: never promote an unrelated item or the pending prerequisite.
 
 ## Release the cards
 
@@ -73,6 +81,8 @@ host any other way.
 - Every copy the plan's `## Placement` section keeps, or "none": approving the
   plan approves the duplication.
 - The loop-safety result, and any pending prerequisite.
+- The row's priority and position, any queue changes, and the next eligible
+  ready item.
 - When released: that `/todo-checkpoint <ID>` certifies the work once
   `~/.claude/bin/todo-board results <ID>` shows `chain: passed`. When not
   released and there are no cards: that `/todo-next <ID>` runs it.

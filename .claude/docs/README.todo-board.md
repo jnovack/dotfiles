@@ -78,6 +78,9 @@ with those cases.
 
 - Text before the first `### Card` goes on every card.
 - Cards are numbered 1, 2, 3 and built in that order.
+- `model`, `verify` and `expect` are read only from the list directly under
+  the card heading, with no blank line between its items. A repeated key is
+  refused. Anywhere else such a line is ordinary card text.
 - `verify` and `expect` are required. A card passes when the command exits 0
   and its output matches the `expect` regex. Write `expect` so that a run of
   zero tests does not match.
@@ -95,12 +98,17 @@ cards, all unassigned.
 ~/.claude/bin/todo-board push <ID>
 ```
 
-It refuses a released item: [drop](#drop) it first.
+It refuses a released item: [drop](#drop) it first. A push that fails archives
+the cards it created, except one whose `create` failed twice after storing it:
+look for an unassigned card with the item's ID in its title, and archive it by
+hand. If the reply is lost, the next push or drop archives them. Run it again
+after a failure.
 
 ## Release
 
-`/todo-ready` runs this. It copies `HEAD` to the host, assigns card 1 and
-starts the gate, pushing first when the plan's cards changed.
+`/todo-ready` runs this. It copies `HEAD` to the host, starts the gate and
+assigns card 1, pushing first when the plan's cards changed. A card is never
+assigned without a gate.
 
 ```sh
 ~/.claude/bin/todo-board release <ID>
@@ -113,12 +121,18 @@ starts the gate, pushing first when the plan's cards changed.
   clear what it names and run `/todo-ready <ID>` again. Never commit or stash
   to clear it.
 - Exit 1 is a failure (host unreachable, Hermes error). Report its line.
+- A failure that says the release may have reached the host (a dropped
+  connection), or that card 1 may be assigned, leaves the board file at
+  `released: true`, so nothing tears up a live chain. `todo-board results <ID>` shows what happened. To start over, run
+  `todo-board drop <ID>`, then `todo-board release <ID>`.
 
 ## Gate
 
 The gate runs on the host, so the workstation can sleep. After each card it
 runs that card's `verify` itself. Only a pass releases the next card: a card
-marked done without working code stops the chain.
+marked done without working code stops the chain. A Hermes call that fails or
+takes over 2 minutes is retried. A pass is recorded only once the next card is
+assigned; a failed verify is recorded even if its comment cannot be posted.
 
 ```sh
 ~/.claude/bin/todo-board results <ID>
@@ -130,7 +144,7 @@ marked done without working code stops the chain.
 | `passed` | Every card's verify passed: ready for `/todo-checkpoint` |
 | `failed` | A card claims done but its verify fails |
 | `blocked` | The worker gave up and said why on the card |
-| `stopped`, `timeout`, `error` | Archived card, over 6 hours, or the gate could not reach Hermes |
+| `stopped`, `timeout`, `error` | Archived card, over 6 hours, or the gate hit an error 5 times or is not running |
 
 ## Checkpoint
 
@@ -162,7 +176,8 @@ and stop, unless the item was built by hand.
 **Outcome:**
 
 - PASS or WARN: run `todo-board close <ID>` in step 5 before archiving the
-  sidecars. It marks the cards `done`; only a checkpoint does.
+  sidecars. It stops the gate and marks the cards `done`; only a checkpoint
+  does.
 - FAIL: leave the cards. The retry is `/todo-next <ID>`, which reads
   `## Corrections`.
 - A `close` that fails does not fail the checkpoint. Report it, and leave the
@@ -176,7 +191,7 @@ and stop, unless the item was built by hand.
 
 It stops the gate, archives the cards, removes the host's copy and deletes
 the board file. Work not yet pulled is lost. Use it to take an item back from
-the board.
+the board. `/todo-plan` runs it before planning a board item again.
 
 ## Dispatch
 

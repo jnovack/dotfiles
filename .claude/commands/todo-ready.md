@@ -24,7 +24,7 @@ ordering and reporting. Invalid invocations that stop at a gate stay read-only.
 Read `.local/TODO.md`. Find the row with the given ID.
 
 - If not found: report "ID not found in .local/TODO.md." and stop.
-- If status is `ready` and `.local/todos/<id>.board.json` has `"released": false`: skip to step 4b.
+- If status is `ready`, the plan has a `## Cards` section, and `.local/todos/<id>.board.json` is missing or has `"released": false`: skip to step 4b.
 - Otherwise, if status is `ready`: report "Already marked ready." and stop.
 - If status is `in progress`: report "Item is in progress — execution has started or a checkpoint failed. Finish the work and run `/todo-checkpoint <id>`." Stop.
 - If status is `done`: report "Already done." and stop.

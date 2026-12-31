@@ -52,6 +52,10 @@ argument.
 - Only `ready` items run. Never mark an item `ready`, and never run a `planned`,
   `spec'd` or `raw` item: `ready` is an approval, given by the operator or by
   `/todo-plan`'s Codex review, and the loop cannot give it.
+- **The board builds its own items.** A `ready` row that has
+  `.local/todos/<id>.board.json` is not eligible, in Preflight or in the cycle
+  ([Dispatch](../docs/README.todo-board.md#dispatch)). Skip it, never drop its cards,
+  and name every such row in the printed plan and in the stop report.
 - Never edit `.local/TODO.md` statuses by hand. The todo skills own them.
 - **The loop never commits.** `/todo-checkpoint` runs `git autocommit` on PASS or
   WARN, as its own file instructs; that is the only commit in a run. Never run
@@ -128,7 +132,8 @@ Run once, before the first cycle. Any failure is a stop (with `--check`, a repor
      the meantime.
 9. **Print the plan** and start. Do not wait for confirmation. Include the mode, the
    flags, the entry point, and the items in run order up to `--max-items`, each with its
-   loop-safety result. With `--check`, print the plan and stop here, ending with exactly
+   loop-safety result, then the `ready` rows skipped because the board has them.
+   With `--check`, print the plan and stop here, ending with exactly
    one verdict:
    - `READY TO SCHEDULE — <N> items, all loop-safe`
    - `NOT FULLY UNATTENDED — stops before <ID> after at most <K> items: <FAIL reasons>.
@@ -426,9 +431,11 @@ a spawn was required, not when the command legitimately skips it.
 1. **Select.** Re-read `.local/TODO.md`.
    - If this run has already retired `--max-items` items → stop: limit reached.
    - Take the first eligible `ready` item in the table, using `/todo-next`'s
-     own eligibility rules (dependencies satisfied, no external blocker).
+     own eligibility rules (dependencies satisfied, no external blocker). A row
+     with a board file is skipped, not eligible.
    - None eligible → stop: queue drained. Name the first item that is not
-     `ready` and the preparation step it needs, such as `/todo-ready <id>`.
+     `ready` and the preparation step it needs, such as `/todo-ready <id>`, and
+     each `ready` item that waits on the board.
    - Its plan's `model:` is not `haiku`, `sonnet` or `opus` → stop: `/todo-next`
      would write a prompt file for an external model, which needs the operator.
      The queue is serial, so the loop does not skip past it.
@@ -540,6 +547,7 @@ To stop:
  Stop reason              <condition, with the evidence>
  Tree                     clean / dirty — <what is uncommitted>
  Queue                    <next eligible ready item, or the preparation step>
+ On the board             <ready IDs skipped for their board file, or none>
  TODO IDs filed           <ids, or none>
  Next                     <command for the operator>
 ═══════════════════════════════════════
