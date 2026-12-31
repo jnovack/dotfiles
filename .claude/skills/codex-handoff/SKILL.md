@@ -52,6 +52,7 @@ prompt ends with the shared suffix.
 
 ```text
 Prep:     $todo-design-review TODO=<ID> (tracker .local/TODO.md, spec .local/todos/<ID>.spec.md, plan .local/todos/<ID>.plan.md). <noninteractive> <suffix>
+Cards:    $todo-design-review TODO=<ID> (tracker .local/TODO.md, spec .local/todos/<ID>.spec.md, plan .local/todos/<ID>.plan.md). <cards> <noninteractive> <suffix>
 Closeout: $todo-closeout TODO=<ID>. A passing /todo-checkpoint already retired it: the row was removed from .local/TODO.md and its spec and plan moved to .local/completed/<ID>.spec.md and .local/completed/<ID>.plan.md. That move is this repository's completion marker. <suffix>
 Refactor: $refactor-handoff [MODE=preflight|final] [PHASE=<n>] [NEXT_PHASE=<n+1>] refactor=<kebab> (tracking file <path>). <suffix>
 ```
@@ -64,6 +65,21 @@ receive answers mid-run. Where Pass 1 needs a user decision, do not guess:
 record it as an open question in the spec, leave the tracker status unchanged,
 and end your final message with a numbered QUESTIONS: list, each giving your
 recommendation and the alternatives.`
+
+**Cards** replaces Prep when `/todo-plan` step 1b calls, for cards a re-audit
+wrote. Run it on Sol: add `--model gpt-6.2-sol` to the Step 3 command, and to
+every resume in Step 5. Every other boundary takes the model from Codex's
+config, unless the user names one.
+
+`<cards>`: `The plan's ## Cards are new and no review has seen them. Review the
+cards; change the spec or the rest of the plan only where a card defect needs
+it. A card's worker sees only the shared preamble and that card, not the plan,
+the spec or another card. Check each card against the code and fix any that
+needs text it does not have, has a verify and expect that pass before its work
+or on an empty run, cannot pass its verify at its place in the order, states a
+wrong expected value, or leaves an acceptance criterion it covers unasserted.`
+
+`<noninteractive>` applies to Cards too.
 
 Why prep gets this: `$todo-design-review`'s Pass 1 is interactive, and under
 `codex exec` nobody can answer. Without it Codex either stalls on a question or

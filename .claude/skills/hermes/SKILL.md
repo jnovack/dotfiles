@@ -254,6 +254,13 @@ Newest first. Each one: date, what happened, the rule it gave. Token
 counts below are Hermes's, recorded before 2026-12-10: read them as signs
 of looping and time spent, not as cost.
 
+- **2026-12-31, card time cap (TEST-RENUMBER-01).** A local-model card that
+  wrote a new test harness failed twice at `max_runtime_seconds` 1800. Both
+  runs were still reading: about six distinct turns each, with generation gaps
+  of 464 to 1060 s and no loop. Rule: give a local-model card 5400, and put a
+  harness (setup, stubs, fixtures) on its own card, the tests on the next.
+  Read the worker's transcripts for repeats before calling a timeout churn.
+
 - **2026-12-30, PR from Kanban cards (terraform #30).** Three cards chained
   with `--parent`, each with `--skill github-pr` and a `dir:` workspace in
   `~/src/terraform`, made two commits and opened the PR on the first try.

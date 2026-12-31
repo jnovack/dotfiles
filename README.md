@@ -219,16 +219,25 @@ path, and they do not change what the helpers or hooks do.
 Shared personal skills live in `.codex/skills/`:
 
 - `refactor-handoff`
+- `todo-checkpoint`
 - `todo-closeout`
 - `todo-design-review`
+- `todo-plan`
 - `todo-ready`
+- `todo-spec`
 
 `$todo-ready TODO=<ID>` is Codex's form of `/todo-ready`: your approval of a
 plan, which also releases the item's cards on a machine with a
 [TODO Kanban board](.claude/docs/README.todo-board.md). The board builds the
 cards in a clone on the Hermes host, one commit each, and opens a pull request.
+The script is `bin/todo-board`.
 
-You don't type the other three by hand. `/todo-plan` ends with a
+`$todo-spec`, `$todo-plan` and `$todo-checkpoint` run Claude's command files, so
+an item can go through the whole board flow from Codex. The checkpoint tests and
+fixes the built branch in a worktree under `/tmp` and archives the item's cards.
+
+You don't type `todo-closeout`, `todo-design-review` or `refactor-handoff` by
+hand. `/todo-plan` ends with a
 `$todo-design-review` run unless you say "no review". The Claude skill
 `codex-handoff` triggers when you mention Codex alongside a TODO, a refactor
 phase or a handoff ("hand off to codex", "have codex prep it", "pass to

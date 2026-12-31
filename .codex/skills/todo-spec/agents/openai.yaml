@@ -1,0 +1,4 @@
+interface:
+  display_name: "TODO Spec"
+  short_description: "Specify a raw TODO with acceptance criteria"
+  default_prompt: "Use $todo-spec to write the specification for a TODO."

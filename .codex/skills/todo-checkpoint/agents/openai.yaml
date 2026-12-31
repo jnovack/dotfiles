@@ -1,0 +1,4 @@
+interface:
+  display_name: "TODO Checkpoint"
+  short_description: "Verify, review, fix and retire a built TODO"
+  default_prompt: "Use $todo-checkpoint to verify, fix and retire a completed TODO."

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one `codex exec` job and report its result in a few lines.
 
-Usage: codex-run <job-dir> <prompt-file> [--resume <session-id>]
+Usage: codex-run <job-dir> <prompt-file> [--model <slug>] [--resume <session-id>]
 
 Run it from the repo root as a background Bash command; the caller is
 notified when it exits and reads what it printed. Waiting costs no tokens.
@@ -26,7 +26,8 @@ no prompt text is ever shell-quoted, and Codex's stdin ends with the file.
 Given a prompt argument and an open stdin, `codex exec` appends stdin to the
 prompt and waits for it to end, so a background launch could hang. Both
 runs use the workspace-write sandbox; `resume` has no -s flag and takes it
-through -c. Codex's model comes from ~/.codex/config.toml.
+through -c. Codex's model comes from ~/.codex/config.toml unless --model names
+one; a resume needs the same --model to stay on it.
 """
 
 import os
@@ -37,7 +38,8 @@ import sys
 
 BIN = Path(__file__).resolve().parent
 EVIDENCE = ("codex-exit.txt", "codex-last.txt", "codex-out.txt")
-USAGE = "usage: codex-run <job-dir> <prompt-file> [--resume <session-id>]"
+USAGE = ("usage: codex-run <job-dir> <prompt-file> [--model <slug>]"
+         " [--resume <session-id>]")
 # The header line `codex exec` prints, such as "session id: 0199…".
 SESSION = re.compile(r"^session id:\s*(\S+)", re.IGNORECASE)
 
@@ -48,21 +50,26 @@ def say(*lines):
 
 
 def parse(argv):
-    if len(argv) == 2:
-        return Path(argv[0]), Path(argv[1]), None
-    if len(argv) == 4 and argv[2] == "--resume" and argv[3]:
-        return Path(argv[0]), Path(argv[1]), argv[3]
-    return None
+    if len(argv) < 2 or len(argv) % 2:
+        return None
+    options = {}
+    for name, value in zip(argv[2::2], argv[3::2]):
+        if name not in ("--model", "--resume") or name in options or not value:
+            return None
+        options[name] = value
+    return (Path(argv[0]), Path(argv[1]), options.get("--model"),
+            options.get("--resume"))
 
 
-def command(job, session):
+def command(job, model, session):
     last = str(job / "codex-last.txt")
+    chosen = ["-m", model] if model else []
     if session is None:
-        return ["codex", "exec", "-s", "workspace-write", "-o", last, "-"]
+        return ["codex", "exec", "-s", "workspace-write", *chosen, "-o", last, "-"]
     # Never --last: it picks the newest session in this directory, which may
     # be a different run.
     return ["codex", "exec", "resume", "-c", 'sandbox_mode="workspace-write"',
-            "-o", last, session, "-"]
+            *chosen, "-o", last, session, "-"]
 
 
 def main(argv):
@@ -70,7 +77,7 @@ def main(argv):
     if parsed is None:
         say(USAGE)
         return 64
-    job, prompt, session = parsed
+    job, prompt, model, session = parsed
     if not job.is_dir():
         say(f"failed: job directory {job} does not exist")
         return 1
@@ -85,7 +92,7 @@ def main(argv):
     say(f"job: {job}")
     with open(prompt, "rb") as stdin, open(job / "codex-out.txt", "wb") as out:
         try:
-            code = subprocess.run(command(job, session), stdin=stdin, stdout=out,
+            code = subprocess.run(command(job, model, session), stdin=stdin, stdout=out,
                                   stderr=subprocess.STDOUT, check=False).returncode
         except OSError as error:
             out.write(f"codex-run: cannot start codex: {error}\n".encode())

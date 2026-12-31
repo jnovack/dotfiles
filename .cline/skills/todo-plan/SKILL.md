@@ -62,7 +62,36 @@ before replacing the plan. Missing/invalid input changes nothing.
 7. Reassess Effort from concrete steps. Change this item's status to `planned`,
    maintain Priority/Order and preserve unrelated lifecycle states.
 
+## Board cards
+
+Do this before step 6, so the verification pass covers the cards. Run:
+
+```sh
+~/Source/dotfiles/bin/todo-board status
+```
+
+Unless it prints `board: on`, skip this section: write no cards and no `local:`
+field. Otherwise read steps 3e, 3f and 3g of Claude's planner, and only those:
+
+```sh
+cat ~/Source/dotfiles/.claude/commands/todo-plan.md
+```
+
+Follow them: add `## Tests`, write `## Cards` where they allow it, run
+`~/.claude/bin/plan-loop-check` on the plan, and set `local:` in its
+frontmatter. After step 7, when the plan has cards, push them:
+
+```sh
+~/Source/dotfiles/bin/todo-board push <ID>
+```
+
+It opens an SSH connection, so request approval for it. If approval is refused,
+give the user the command and stop. A plan that already has a board file needs
+`todo-board drop <ID>` before it is planned again; ask first when it was
+released. Never run `release` here.
+
 Report reasoning recommendation, Effort changes, optional DoD, placement/copies,
 verification independence and results, queue assessment and `Unattended: yes`
-or `NO — reason`. Suggest reviewing the plan then `/todo-ready <ID>`. Do not
+or `NO — reason`. With cards, list each card's number, title and ID
+from `push`. Suggest reviewing the plan then `/todo-ready <ID>`. Do not
 implement or approve readiness.

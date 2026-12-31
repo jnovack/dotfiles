@@ -26,20 +26,72 @@ Read `.local/todos/<id>.spec.md`.
 
 - If the file does not exist: report "No spec found for <id>. Run `/todo-spec <id>` first." and stop.
 
+Apply [step 1a](#1a--gate-on-an-unmerged-prerequisite) next: it can stop the command,
+and nothing below may change anything first.
+
 Read `.local/TODO.md` and check the item's status:
 
 - `raw`: suggest running `/todo-spec <id>` first and stop.
-- `planned`, `ready`, `in progress`, or `done`: report the current status and ask if the user wants to re-plan. If no, stop.
+- `planned` or `ready`, with a plan file and no released board chain: [re-audit](#1b--re-audit-an-existing-plan)
+  instead of planning again.
+- any other `planned` or `ready` item, `in progress` or `done`: report the current status and ask if the user wants to re-plan. If no, stop.
 - `spec'd`: proceed, unless the item is all operator work. That gets no plan
   ([One item, one plan](../docs/README.todo-commands.md#one-item-one-plan)): say the item
   waits on the operator, and stop.
 
 **An item on the board.** When `.local/todos/<id>.board.json` exists and the item is going
-to be planned again, first run `~/.claude/bin/todo-board drop <id>`
+to be planned again, first run `~/Source/dotfiles/bin/todo-board drop <id>`
 ([Drop](../docs/README.todo-board.md#drop)): its cards belong to the old plan, and a
 released chain refuses the push in step 6c. Dropping a released chain loses commits not
 yet pushed, so ask before it does, in the re-plan question when there is one. If `drop` fails
 or refuses, report its line and stop with the plan unchanged.
+
+### 1a — Gate on an unmerged prerequisite
+
+Work built on the board reaches the default branch only when its pull request merges, so
+a plan written before then is anchored on code that is not there. Check each ID in the
+row's `Prerequisite` cell and the spec's **Dependencies**. Stop, changing nothing, when
+one of these holds:
+
+- It still has a row and is built on the board: `.local/todos/<prerequisite>.board.json`
+  exists, or its plan has `## Cards`.
+- It still has a row and no plan, it is not all operator work, and
+  `~/Source/dotfiles/bin/todo-board status` prints `board: on`: where it gets built is not yet
+  decided.
+- Its pull request is not merged and pulled, by the check in
+  [Prerequisite](../docs/README.todo-commands.md#prerequisite).
+
+Report the prerequisite, what it waits on (its plan, its checkpoint, or merging and
+pulling its PR) and that `/todo-plan <id>` runs once that is done. A prerequisite built
+without the board does not stop the plan: the checkpoint's fix ahead re-anchors it.
+
+### 1b — Re-audit an existing plan
+
+An existing plan usually needs only to catch up with the tree, at a fraction of a full
+run. Apply [`/todo-checkpoint`](todo-checkpoint.md) step 6, items 1–5, to this item, and
+cover its `## Cards` the same way, re-checking step 3e's budgets and `local:`. Do the
+audit yourself: it runs no subagent and no Codex review unless it writes new cards.
+
+A plan with no `## Cards` section, in a repo where `~/Source/dotfiles/bin/todo-board status`
+prints `board: on`, gets steps 3g and 3e, which write cards and a new `local:` verdict
+where the plan allows.
+
+**New cards** are a new `## Cards` section, or a card added or split into an existing
+one; repairing an anchor, command or name in a card is not. No review has seen them, so:
+
+1. Set a `ready` row to `planned` as soon as they are written: its approval did not cover
+   them. A verdict that then removes every new card restores the status and ends this list.
+2. Run step 5's subagent for jobs 8 and 9, adjudicate its report, then run step 5b.
+3. Run step 6b as written, with `codex-handoff`'s Cards prompt, which reviews the cards
+   on Sol. Only the opt-out found in step 1 skips it.
+
+Then run step 6c if the plan has cards, and report what changed, the row's status and,
+when the audit wrote new cards, step 7's `Codex review:` line.
+
+Plan in full instead, from step 2 and after the board rule below, when the user asks for
+that ("from scratch", "full re-plan"), or when the audit finds that the plan no longer
+covers the spec or that the plan's approach no longer works, and say which. A *spec*
+approach that no longer works goes back to `/todo-spec`, as step 6 item 4 says.
 
 ### 2 — Recommend a model
 
@@ -178,6 +230,13 @@ rule judges the whole plan.
   may be different cards). All 6 items within about 215 shipped lines were
   usable in TEST-TODOEVAL-01. A docs-only card or plan has no authored-line
   limit, only the read budget.
+- **On a card, 200 is a ceiling, and a new test harness is its own card.** A
+  card estimated over 200 is split, however close. The card that creates a new
+  test file carries one test, the one that shows the harness runs; the rest
+  start in the next card. A later card may extend the stubs or fixtures and add
+  its tests, under the same ceiling. A card runs against a time cap,
+  and a local model spends it mostly generating: a harness and its tests
+  together can use it all before a line is written.
 - **2,000 lines to read or fewer**, counted with `wc -l`. A card counts
   its delivered text (shared preamble, body, appended Verify line and fixed
   worker rules) plus each file or line range it names; the worker never sees the
@@ -273,7 +332,7 @@ docs only, says so in one line with the reason.
 Do this before writing the step 3e verdict. Skip it when a whole-plan rule of
 step 3e already rules the plan out.
 
-Run `~/.claude/bin/todo-board status`. Write no `## Cards` section unless it
+Run `~/Source/dotfiles/bin/todo-board status`. Write no `## Cards` section unless it
 prints `board: on`, and none when the plan's checks cannot run on the Hermes
 host (the `verify` rules in [Cards](../docs/README.todo-board.md#cards)), or when it
 changes `.github/` (or `templates/` in terraform), which `gh-pr` refuses. A plan
@@ -527,7 +586,7 @@ Only for a plan with a `## Cards` section. Once nothing else will edit the
 plan, whatever step 6b decided or skipped:
 
 ```bash
-~/.claude/bin/todo-board push <id>
+~/Source/dotfiles/bin/todo-board push <id>
 ```
 
 If it fails or refuses, report its line; `/todo-ready` pushes again. Never run

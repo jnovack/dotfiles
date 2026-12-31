@@ -180,8 +180,8 @@ Never change permission settings or route around a denial to make a plan pass.
 Stop on a denied command and report exactly what was denied.
 
 Preserve unrelated user work. No reset, checkout, clean, destructive stash,
-staging, commit or push as incidental bookkeeping. Checkpoints and commits run
-in Claude; no Cline skill commits. Update an existing commit-message handoff to
+staging, commit or push as incidental bookkeeping. Only `/todo-checkpoint`
+commits, with `git autocommit`. Update an existing commit-message handoff to
 describe the full uncommitted set, without AI attribution. Capture concrete
 deferred work as new raw TODOs when the active command permits it. During
 todo-spec, report out-of-scope

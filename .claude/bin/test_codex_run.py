@@ -88,6 +88,22 @@ class CodexRun(unittest.TestCase):
             "exec", "resume", "-c", 'sandbox_mode="workspace-write"', "-o",
             os.path.join(self.job, "codex-last.txt"), "0199-session", "-"])
 
+    def test_model_is_passed_on_a_new_run_and_a_resume(self):
+        # A caller that names a model must get it on every round: without -m
+        # Codex takes the one in its config.
+        self.run_codex(self.job, self.prompt, "--model", "gpt-x-sol")
+        self.assertEqual(self.call()["argv"], [
+            "exec", "-s", "workspace-write", "-m", "gpt-x-sol", "-o",
+            os.path.join(self.job, "codex-last.txt"), "-"])
+        other = os.path.join(self.tmp.name, "job2")
+        os.mkdir(other)
+        self.run_codex(other, self.prompt, "--resume", "0199-session",
+                       "--model", "gpt-x-sol")
+        self.assertEqual(self.call()["argv"], [
+            "exec", "resume", "-c", 'sandbox_mode="workspace-write"', "-m",
+            "gpt-x-sol", "-o", os.path.join(other, "codex-last.txt"),
+            "0199-session", "-"])
+
     # --- the report -----------------------------------------------------------
 
     def test_ok_run_prints_status_session_and_last_message(self):
@@ -148,7 +164,10 @@ class CodexRun(unittest.TestCase):
 
     def test_bad_arguments_are_usage_errors(self):
         for argv in ((self.job,), (self.job, self.prompt, "--resume"),
-                     (self.job, self.prompt, "--last", "x")):
+                     (self.job, self.prompt, "--last", "x"),
+                     (self.job, self.prompt, "--model"),
+                     (self.job, self.prompt, "--model", ""),
+                     (self.job, self.prompt, "--model", "a", "--model", "b")):
             with self.subTest(argv=argv):
                 code, out = self.run_codex(*argv)
                 self.assertEqual(code, 64)

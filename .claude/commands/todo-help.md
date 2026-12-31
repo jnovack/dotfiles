@@ -167,6 +167,9 @@ COMMANDS
     re-run every DoD command, and check acceptance criteria, docs,
     technical debt, and any optional DoD items declared in the plan.
     Report PASS/FAIL/WARN.
+    A board-built item is checked out in a worktree under /tmp (the
+    main checkout is never switched); on PASS or WARN its cards are
+    archived. Codex ($todo-checkpoint) and Cline run the same steps.
     Items whose plan names hermes-send get one full review; retries
     check only the Corrections and what changed since, and wording
     goes to one follow-up TODO (WARN) instead of failing the item.

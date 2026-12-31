@@ -74,10 +74,10 @@ retire, and `/todo-checkpoint` step 6 re-anchors the dependent's plan when
 each prerequisite retires, dropping it back to `planned` if that changes
 approach, scope, Acceptance Criteria or Constraints.
 
-An ordering note saying the item waits for a pull request to merge is an unmet
-external prerequisite. Check it as
+An unmerged pull request, recorded in an ordering note or a prerequisite's retired
+record, is an unmet external prerequisite. Check it as
 [Prerequisite](../docs/README.todo-commands.md#prerequisite) says: it needs state
-`MERGED` and the merge commit on the local default branch before the note goes. Until
+`MERGED` and the merge commit on the local default branch before the record goes. Until
 then keep a `planned` row `planned`, release nothing for a `ready` one, report the PR
 and stop.
 
@@ -91,14 +91,14 @@ and never promote the pending prerequisite itself.
 ### 4b — Release the cards
 
 Skip this step unless the plan has a `## Cards` section and
-`~/.claude/bin/todo-board status` prints `board: on`. Run it only once the row
+`~/Source/dotfiles/bin/todo-board status` prints `board: on`. Run it only once the row
 is `ready`.
 
 If a prerequisite is still pending, do not release: the report says to run
 `/todo-ready <id>` again after it retires. Otherwise:
 
 ```bash
-~/.claude/bin/todo-board release <id>
+~/Source/dotfiles/bin/todo-board release <id>
 ```
 
 The board works in a fresh clone of `origin` and ends in a pull request, so exit 2 also

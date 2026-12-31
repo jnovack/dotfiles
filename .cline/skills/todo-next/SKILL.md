@@ -110,5 +110,4 @@ model for the item and does not switch Cline's provider.
 
 Report the ID, actual model if known, Effort/Priority/position, changes,
 commands and results, review independence/findings, placement deviations, TODO
-IDs and blockers. Checkpoints run in Claude, so name `/todo-checkpoint <ID>` in
-Claude Code as the next step, and stop.
+IDs and blockers. Name `/todo-checkpoint <ID>` as the next step, and stop.

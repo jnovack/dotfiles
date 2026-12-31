@@ -3,6 +3,7 @@
 
 Usage: todo-board status
        todo-board push|release|results|changes|close|drop <ID>
+       todo-board worktree <ID> [tip]
 
 Run it from inside the repo. The board is on only when the repo's origin is on
 github.com under jnovack/ or ticklemeozmo/, and the machine-local config
@@ -45,10 +46,15 @@ code stops the chain. After the last card the gate pushes the branch and opens
 a pull request. Commit, push and pull request go through Hermes's gh-pr, so its
 guards hold.
 
-`changes` lists what the pushed branch would change here, for the checkpoint to
-read before it switches to it. `close` stops the gate and marks the cards done.
+`changes` lists what the pushed branch changed, for the checkpoint to read
+before the branch is checked out. `worktree` checks it out in a directory under
+/tmp (or $TODO_BOARD_WORKTREES), so the checkpoint never switches the main
+checkout. `close` stops the gate, marks the cards done and archives them.
 `drop` gives up on a chain (cards archived, so the item can be built another
-way). Both remove the host's clone. Nothing here commits on the workstation.
+way). Both remove the host's clone, and the worktree unless it holds
+uncommitted work. Nothing here commits on the workstation.
+
+Every command works from the main checkout or from one of those worktrees.
 
 Exit codes: 0 done (status: always), 1 failed, 2 refused (board off, bad plan,
 dirty tree, branch already on origin).
@@ -61,6 +67,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -84,6 +91,11 @@ APPROVE = {".claude", ".codex", ".mcp.json", ".vscode", ".envrc", "claude.md",
 GIT_TIMEOUT = 300                # seconds for one git or gh-pr call
 HERMES_TIMEOUT = 120             # seconds for one `hermes kanban` call
 VERIFY_TIMEOUT = 900             # seconds for one card's verify command
+# One worker run of a card. A local model can sit over 15 minutes in a single
+# generation, so most of a run can be waiting: a 30 minute cap kills a worker
+# that is still reading, with no loop and no error.
+CARD_MINUTES = 90
+CARD_TRIES = 2                   # Hermes blocks a card after this many failed runs
 RULES = """Rules: work only in your current directory. Do not use git or the
 network. Do not change an expected value in a test. Run the Verify command.
 When it passes, finish with kanban_request_review, not kanban_complete. If it
@@ -152,12 +164,44 @@ def config_path():
                 or Path.home() / ".config" / "todo-board.json")
 
 
+def worktrees_root():
+    """Where checkpoint worktrees go: one directory per user."""
+    return Path(os.environ.get("TODO_BOARD_WORKTREES")
+                or f"/tmp/todo-worktrees-{os.getuid()}")
+
+
+def make_worktrees_root():
+    """/tmp is shared: a directory or link someone else put there is refused."""
+    path = worktrees_root()
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise Refused(f"{path} is not a directory of yours")
+    return path.resolve()
+
+
+def worktrees(repo):
+    """[(path, branch or None)] as git records them, the main checkout first."""
+    found = []
+    for field in git_out(repo, "worktree", "list", "--porcelain", "-z").split("\0"):
+        key, _, value = field.partition(" ")
+        if key == "worktree":
+            found.append((Path(value), None))
+        elif key == "branch":
+            found[-1] = (found[-1][0], value.removeprefix("refs/heads/"))
+    return found
+
+
 def repo_root():
+    """The main checkout, which holds .local/ and is what the config lists."""
     proc = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                           capture_output=True, text=True, check=False)
     if proc.returncode:
         raise Refused("not in a git repository")
-    return Path(proc.stdout.strip()).resolve()
+    top = Path(proc.stdout.strip()).resolve()
+    if top.parent == worktrees_root().resolve():
+        return worktrees(top)[0][0].resolve()
+    return top
 
 
 def load_config():
@@ -480,9 +524,9 @@ def shown(path):
 
 
 def cmd_changes(config, repo, todo_id):
-    """What switching to the built branch changes here, screened before the
-    switch: a checkout overwrites ignored files silently, and an agent's or a
-    tool's config takes effect the moment it lands."""
+    """What the built branch changed since release, screened before it is
+    checked out: an agent's or a tool's config takes effect the moment it lands,
+    and a .local/ in the branch would pass for the tracker."""
     board = read_board(repo, todo_id)
     if not board["released"]:
         raise Refused(f"{todo_id} is not released")
@@ -498,10 +542,7 @@ def cmd_changes(config, repo, todo_id):
     if not code and local.decode().strip() != tip:
         raise Refused(f"local {branch} differs from origin's")
     default = origin_default(repo)[0]
-    # From HEAD as well: the switch also undoes what landed here since release.
-    paths = set()
-    for start in (baseline, "HEAD"):
-        paths |= git_paths(repo, "diff", "--name-only", "--no-renames", "-z", start, tip)
+    paths = git_paths(repo, "diff", "--name-only", "--no-renames", "-z", baseline, tip)
     # The workstation's file system may ignore case.
     parts = {path: path.casefold().split("/") for path in sorted(paths)}
     private = [shown(path) for path in parts if parts[path][0] == ".local"]
@@ -514,22 +555,82 @@ def cmd_changes(config, repo, todo_id):
         print(f"{'approve' if config_file else 'changed'}: {shown(path)}")
 
 
+def ref_sha(repo, ref):
+    """The commit a ref names here, or None."""
+    code, out = git(repo, "rev-parse", "--verify", "--quiet", ref)
+    return None if code else out.decode().strip()
+
+
+def cmd_worktree(config, repo, todo_id, tip=None):
+    """A directory with the built branch checked out, for the checkpoint to
+    test and fix in. One that already holds the branch is reused, with whatever
+    is uncommitted in it."""
+    board = read_board(repo, todo_id)
+    if not board["released"]:
+        raise Refused(f"{todo_id} is not released")
+    branch = board["branch"]
+    held = [path for path, name in worktrees(repo) if name == branch]
+    for path in held:
+        if path.is_dir():
+            print(f"worktree: {path}")
+            return
+    if not tip:
+        raise Refused(f"no worktree for {branch}: run todo-board changes {todo_id}, "
+                      f"then todo-board worktree {todo_id} <tip>")
+    # Only the commit `changes` screened is checked out.
+    if tip != ref_sha(repo, f"refs/remotes/origin/{branch}"):
+        raise Refused(f"{tip[:12]} is not the tip that changes listed: run "
+                      f"todo-board changes {todo_id} again")
+    local = ref_sha(repo, f"refs/heads/{branch}")
+    if local and local != tip:
+        raise Refused(f"local {branch} differs from origin's")
+    path = make_worktrees_root() / board["key"]
+    # --force: a cleared /tmp leaves the branch recorded as checked out.
+    add = ["worktree", "add", "--quiet", *(["--force"] if held else [])]
+    if local:
+        git_out(repo, *add, str(path), branch)
+    else:
+        git_out(repo, *add, "--no-track", "-b", branch, str(path), tip)
+    # The commit message file lives here, and `git autocommit` adds everything.
+    private = path / ".local"
+    private.mkdir(exist_ok=True)
+    if not (private / ".gitignore").exists():
+        (private / ".gitignore").write_text("*\n", encoding="utf-8")
+    print(f"worktree: {path}")
+
+
+def remove_worktree(repo, board):
+    """Remove the worktree `worktree` made. Git keeps one with uncommitted work,
+    and it is never forced."""
+    ours = worktrees_root().resolve() / board["key"]
+    if ours not in [path for path, _ in worktrees(repo)]:
+        return
+    try:
+        git_out(repo, "worktree", "remove", str(ours))
+    except Failed as error:
+        print(f"kept worktree {ours}: {error}")
+    else:
+        print(f"removed worktree {ours}")
+
+
 def cmd_close(config, repo, todo_id):
     board = read_board(repo, todo_id)
     Host(config).call("close", {"key": board["key"],
                                 "ids": [c["card"] for c in board["cards"]]})
+    print(f"closed {todo_id}: cards archived, host clone removed")
+    remove_worktree(repo, board)
     board_file(repo, todo_id).unlink()
-    print(f"closed {todo_id}: cards done, host clone removed")
 
 
 def cmd_drop(config, repo, todo_id):
     board = read_board(repo, todo_id, any_format=True)
     state = Host(config).call("drop", {"key": board["key"],
                                        "ids": [c["card"] for c in board["cards"]]})
-    board_file(repo, todo_id).unlink()
     print(f"dropped {todo_id}: cards archived, host clone removed")
     if on_github(state):
         print(f"not removed: {on_github(state)}")
+    remove_worktree(repo, board)
+    board_file(repo, todo_id).unlink()
 
 
 # --- Hermes host -------------------------------------------------------------
@@ -671,7 +772,7 @@ def remote_push(p):
             body = "\n\n".join(x for x in (
                 card["shared"], card["body"], f"Verify: {card['verify']}", RULES) if x)
             args = ["create", f"{p['id']} {card['n']}/{total}: {card['title']}",
-                    "--workspace", f"dir:{clone}", "--max-runtime", "30m",
+                    "--workspace", f"dir:{clone}", "--max-runtime", f"{CARD_MINUTES}m",
                     "--created-by", "todo-board", "--body-file", "-", "--json"]
             if card["model"]:
                 args += ["--model", card["model"]]
@@ -911,10 +1012,16 @@ def step(state, chain):
     return True
 
 
-def gate(key, interval=15, limit=6 * 3600):
+def chain_limit(cards):
+    """Seconds a chain may take. Every card gets all its runs and its verify, so
+    the gate never ends a chain whose cards are each inside their own cap."""
+    return cards * (CARD_TRIES * CARD_MINUTES * 60 + VERIFY_TIMEOUT)
+
+
+def gate(key, interval=15):
     chain = chain_dir(key)
     state_path = chain / "state.json"
-    deadline = time.monotonic() + limit
+    deadline = time.monotonic() + chain_limit(len(load(state_path)["cards"]))
     errors = 0
     while True:
         state = load(state_path)
@@ -961,6 +1068,9 @@ def remote_close(p):
             # any moment, and the checkpoint's verdict outranks it.
             hermes(p["hermes"], "complete", card_id,
                    "--summary", "checkpoint passed", "--force")
+    # Done cards stay on the board until archived. The ledger adds any card from
+    # a push whose reply never reached the caller.
+    archive_cards(p["hermes"], p["ids"] + ledger_ids(p["key"]))
     remove_chain(p["key"])
     ledger(p["key"]).unlink(missing_ok=True)
     return {}
@@ -994,7 +1104,8 @@ def remote(argv):
 
 
 COMMANDS = {"push": cmd_push, "release": cmd_release, "results": cmd_results,
-            "changes": cmd_changes, "close": cmd_close, "drop": cmd_drop}
+            "changes": cmd_changes, "worktree": cmd_worktree, "close": cmd_close,
+            "drop": cmd_drop}
 
 
 def main(argv):
@@ -1011,14 +1122,16 @@ def main(argv):
             return 1
         print("board: on")
         return 0
-    if len(argv) != 2 or argv[0] not in COMMANDS:
+    # Only `worktree` takes a second argument.
+    if (len(argv) < 2 or argv[0] not in COMMANDS
+            or len(argv) > (3 if argv[0] == "worktree" else 2)):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     try:
         if not re.fullmatch(r"[A-Z0-9]+(-[A-Z0-9]+)+", argv[1]):
             raise Refused(f"not a TODO ID: {argv[1]}")
         config, repo = load_config()
-        COMMANDS[argv[0]](config, repo, argv[1])
+        COMMANDS[argv[0]](config, repo, *argv[1:])
     except Refused as reason:
         print(f"refused: {reason}", file=sys.stderr)
         return 2

@@ -11,7 +11,7 @@ The board is optional. It is on only for a repo that
 `~/.config/todo-board.json` lists and whose `origin` is on `github.com` under
 `jnovack/` or `ticklemeozmo/`. For any other repo the `/todo` commands work as
 [README.todo-commands.md](README.todo-commands.md) describes and open no
-connection. All board work goes through `~/.claude/bin/todo-board`.
+connection. All board work goes through [`todo-board`](../../bin/todo-board).
 
 ## Config
 
@@ -36,7 +36,7 @@ Commits, pushes and pull requests go through the host's installed
 serves. A repo it refuses fails at [release](#release).
 
 ```sh
-~/.claude/bin/todo-board status
+~/Source/dotfiles/bin/todo-board status
 ```
 
 It prints `board: on`, `board: off (reason)` or `board: broken (reason)`.
@@ -44,15 +44,17 @@ Anything but `board: on` means: follow the ordinary `/todo` flow.
 
 ## Flow
 
-| Step | Command | Row status | Cards on the board |
-| --- | --- | --- | --- |
-| Plan | `/todo-plan` | `planned` | `ready`, no assignee |
-| Approve | `/todo-ready` | `ready` | card 1 assigned |
-| Build | the gate, on the host: a commit per card on `todo/<ID>`, then a PR | `ready` | one at a time, then `review` |
-| Certify | `/todo-checkpoint` | removed on PASS | `done` |
+| Step | Command | Who runs it | Row status | Cards on the board |
+| --- | --- | --- | --- | --- |
+| Spec | `/todo-spec` | Claude, Cline, Codex | `spec'd` | none |
+| Plan | `/todo-plan` | Claude, Cline, Codex | `planned` | `ready`, no assignee |
+| Design review (optional) | `$todo-design-review` | Codex | `planned` | unchanged |
+| Approve | `/todo-ready` | Claude, Cline, Codex | `ready` | card 1 assigned |
+| Build | the gate: a commit per card on `todo/<ID>`, then a PR | Hermes host | `ready` | one at a time, then `review` |
+| Certify | `/todo-checkpoint` | Claude, Cline, Codex | removed on PASS | `done`, then archived |
 
-Hermes does not run a card with no assignee, so assigning is the approval.
-`/todo-ready` in Codex is `$todo-ready`.
+Codex spells each command `$todo-<name> TODO=<ID>`. Hermes does not run a card
+with no assignee, so assigning is the approval.
 
 `<ID>.board.json` in `.local/todos/` records an item's cards. Its presence is
 what marks an item as the board's.
@@ -61,7 +63,8 @@ what marks an item as the board's.
 
 A card is one deliverable with one check, small enough for a local model to
 finish without compacting. A card fits [`/todo-plan`](../commands/todo-plan.md)
-step 3e's budgets: about 200 authored lines and 2,000 lines to read. Each card
+step 3e's budgets: 200 authored lines at most and 2,000 lines to read, with a
+new test harness on a card of its own. Each card
 runs in the same directory, after the cards before it, so a later card may build
 on an earlier one. Cline does not build a plan that has cards.
 
@@ -113,7 +116,7 @@ with those cases.
 cards, all unassigned.
 
 ```sh
-~/.claude/bin/todo-board push <ID>
+~/Source/dotfiles/bin/todo-board push <ID>
 ```
 
 It refuses a released item: [drop](#drop) it first. A push that fails archives
@@ -130,7 +133,7 @@ starts branch `todo/<ID>` there, starts the gate and assigns card 1. Each chain
 gets a fresh clone. A card is never assigned without a gate.
 
 ```sh
-~/.claude/bin/todo-board release <ID>
+~/Source/dotfiles/bin/todo-board release <ID>
 ```
 
 - Release only an item whose prerequisites are all retired and merged: the
@@ -159,6 +162,21 @@ card assigned: a card marked done without working code stops the chain. After
 the last card the gate pushes `todo/<ID>` and opens the pull request, whose body
 lists each card and its `verify` command.
 
+One run of a card is capped at 90 minutes, and Hermes blocks a card after two
+failed runs. The gate allows a chain both runs and one 15 minute `verify` for
+every card, then ends it as `timeout`.
+
+When a card hits its cap, read the worker's transcripts before changing
+anything:
+
+- Different steps, mostly exiting 0, with long gaps between them: slow
+  generation, not a loop. Split the card, or raise `CARD_MINUTES` in
+  `todo-board`. Running it again unchanged hits the same cap.
+- The same command or error repeating: a loop. Fix the card's text.
+
+To run the item again, [drop](#drop) it, then `/todo-plan <ID>` and
+`/todo-ready <ID>`.
+
 A Hermes call that fails or takes over 2 minutes is retried. A pass is recorded
 with its commit, before the next card is assigned; a failed verify is recorded
 even if its comment cannot be posted. Staging and verifying a card, a commit, a
@@ -167,7 +185,7 @@ so does one whose outcome is unknown, because repeating it could do it twice or
 commit what `verify` left behind.
 
 ```sh
-~/.claude/bin/todo-board results <ID>
+~/Source/dotfiles/bin/todo-board results <ID>
 ```
 
 It prints the chain, each card, the branch, the clone's path, and `pr:` once the
@@ -181,7 +199,7 @@ may have left, on GitHub.
 | `failed` | A card's verify fails, it left nothing to commit, or a worker or `verify` committed or switched branch |
 | `blocked` | The worker gave up and said why on the card |
 | `error` | Staging, a commit, push or PR failed or its outcome is unknown, the gate hit another error 5 times, or it is not running |
-| `stopped`, `timeout` | Archived card, or over 6 hours |
+| `stopped`, `timeout` | Archived card, or over the chain's time limit |
 
 The commits stay in the clone until `close` or `drop`. `passed` says the PR was
 opened, not that it is still open.
@@ -203,34 +221,49 @@ gh pr view <PR URL> --json state,mergeCommit
 `CLOSED`, any other state, a failed query or no `pr:` line: report it and stop
 without edits.
 
+### Worktree
+
+With the PR open, the built branch is checked out in a worktree under `/tmp`
+and the main checkout is never switched, so it need not be clean.
+
+```sh
+~/Source/dotfiles/bin/todo-board worktree <ID> <tip>
+```
+
+`<tip>` is the `tip:` line of `todo-board changes <ID>`. It prints
+`worktree: <path>`. A worktree that already holds the branch is reused, and then
+no `<tip>` is needed.
+
+| In the worktree | In the main checkout |
+| --- | --- |
+| Reading the built code, `git diff`, tests, every fix, `git autocommit` and its `.local/COMMIT-MSG.txt` | `.local/TODO.md`, specs, plans, `.local/completed/`, `.local/REVIEW.md` |
+
+Name a file in the worktree by its full path, and run each git or test command
+inside it. It holds only committed files: a check that needs an ignored file it
+lacks, such as credentials or installed dependencies, is "not run: <reason>".
+Never copy secrets into it. A reboot can clear `/tmp`: commits are safe in the
+repo, uncommitted fixes are not.
+
 ### First pass
 
 For a row at `ready` with `released` true in the board file. Do this before
 step 1's status check:
 
 1. Run `todo-board results <ID>`. `chain: running`: report it and stop. Any
-   other chain but `passed`: report the output, switch nothing and leave the row
-   `ready`. Offer [drop](#drop), then `/todo-plan <ID>` or `/todo-next <ID>`.
-   Stop.
+   other chain but `passed`: report the output and leave the row `ready`. Offer
+   [drop](#drop), then `/todo-plan <ID>` or `/todo-next <ID>`. Stop.
 2. Look up the PR's state, as above.
-3. Require a clean tree (`git status --porcelain` prints nothing), or stop.
-4. Run `todo-board changes <ID>`. It fetches the branch and lists every path the
-   switch would change, both since release and against the current `HEAD`. On a
-   refusal (a path under `.local/`, which a switch would silently overwrite, a
-   branch missing on `origin`, or a different local `todo/<ID>`), report its line
-   and stop.
-5. An `approve:` line names agent or tool config, which takes effect as soon as
-   it is checked out. If there is one, stop and name every such file. Switch only
+3. Run `todo-board changes <ID>`. It fetches the branch and lists every path it
+   changed since release. On a refusal (a path under `.local/`, which would pass
+   for the tracker, a branch missing on `origin`, or a different local
+   `todo/<ID>`), report its line and stop.
+4. An `approve:` line names agent or tool config, which takes effect as soon as
+   it is checked out. If there is one, stop and name every such file. Go on only
    once the operator approves them. The approval covers the `tip:` commit only.
-6. Switch to that commit:
-   - `todo/<ID>` does not exist locally:
-     `git switch --no-track -c todo/<ID> <tip>`.
-   - It exists: run `git rev-parse todo/<ID>`. When it prints `<tip>`, run
-     `git switch todo/<ID>`. Otherwise stop; never reset it.
-
-   After waiting for an approval, run `changes` again first. A different `tip:`
-   needs its own screening and approval.
-7. In the plan's frontmatter, set `baseline:` to the `baseline:` that `changes`
+5. Run `todo-board worktree <ID> <tip>`. After waiting for an approval, run
+   `changes` again first. A different `tip:` needs its own screening and
+   approval.
+6. In the plan's frontmatter, set `baseline:` to the `baseline:` that `changes`
    printed. If the plan already has a different one, stop and report both. Set
    `implemented_by:` to the `model=` values from `results`, comma-separated, or
    `unknown` when it shows `-`. Set the row to `done` and carry on from step 1.
@@ -242,46 +275,50 @@ status and stop, unless the item was built by hand.
 ### Retry
 
 For a row at `done` or `in progress`, look up the PR's state first. When it is
-`OPEN`, the current branch must be `todo/<ID>`; otherwise stop and name
-`git switch todo/<ID>`. The tree may hold the item's own work.
+`OPEN`, run `todo-board worktree <ID>`. When it says there is no worktree, do
+steps 3 to 5 above. The worktree may hold the item's own uncommitted work.
 
 ### Outcome with the PR open
 
 PASS or WARN, in this order:
 
-1. Hold the dependents. For every row whose `Prerequisite` cell or spec
+1. Record the PR and hold the dependents. Add the line `Unmerged PR: <PR URL>`
+   to `.local/completed/<ID>.retired.md`, with or without dependents. For every
+   row whose `Prerequisite` cell or spec
    **Dependencies** names the ID, add the ordering note
    ``- `<dependent>`: waits for <PR URL> (<ID>) to merge.`` and set a `ready` row
    back to `planned`. Leave every other status as it is.
    [Prerequisite](README.todo-commands.md#prerequisite) says what clears it.
-2. Commit the fixes on `todo/<ID>` with step 5's guarded `git autocommit`. With
+2. Commit the fixes in the worktree with step 5's guarded `git autocommit`. With
    no fixes, make no commit. Never push. If the commit fails or its guard blocks
-   it, stop there: no `close` and no switch.
-3. Run `todo-board close <ID>`. It stops the gate, marks the cards `done` and
-   removes the clone. If it fails, do not fail the checkpoint: report the line,
-   keep the board file and give the operator `todo-board close <ID>` to run again
-   by hand, because the retired row cannot be checkpointed again.
-4. Run `git switch <default>`, then fix ahead. `changes` prints the branch as
-   `default:`, and `git ls-remote --symref origin HEAD` names it too. If the
-   switch fails, report the current branch and stop before fix ahead. Never
-   force it or discard a file.
+   it, stop there: no `close`.
+3. Run `todo-board close <ID>`. It stops the gate, marks the cards `done`,
+   archives them, and removes the host clone and the worktree. The local
+   `todo/<ID>` branch keeps the commits. A worktree with uncommitted or
+   untracked files is kept and named: report it. If `close` fails, do not fail
+   the checkpoint: report the line, keep the board file and give the operator
+   `todo-board close <ID>` to run again by hand, because the retired row cannot
+   be checkpointed again.
+4. Fix ahead in the main checkout, which lacks the item's work until the merge.
 
 End the report with a runbook for the operator: `git push origin todo/<ID>`,
 only if the checkpoint committed, then merge the PR.
 
 When the commit failed or its guard blocked it, the runbook is instead, in this
-order: fix the cause, `git autocommit`, `git push origin todo/<ID>`,
-`todo-board close <ID>`, `git switch <default>`, and only then merge the PR.
-Merged earlier, the PR would lack the checkpoint's fixes. Do not suggest
-`/todo-next` before the switch. The retired row cannot be checkpointed again.
+order: fix the cause, `git autocommit` in the worktree,
+`git push origin todo/<ID>`, `todo-board close <ID>`, and only then merge the
+PR. Merged earlier, the PR would lack the checkpoint's fixes. The retired row
+cannot be checkpointed again.
 
-FAIL: commit nothing, stay on `todo/<ID>` and say so. Leave the cards and the
-board file. The retry is `/todo-next <ID>` on that branch.
+FAIL: commit nothing, keep the worktree and name its path. Leave the cards and
+the board file. The retry is `/todo-next <ID>`, which works in that worktree.
 
 ### Merged path
 
 The PR merged before the item was certified, so the work is on the default
-branch and `todo/<ID>` may be gone. No fetch, `changes` or switch is needed.
+branch and `todo/<ID>` may be gone. No fetch, `changes` or new worktree is
+needed. If an earlier checkpoint left a worktree with uncommitted fixes, name it
+in the report: they are not on the default branch.
 
 1. Require all of these, or stop without edits and ask the operator to update
    the default branch and run the checkpoint again:
@@ -291,18 +328,17 @@ branch and `todo/<ID>` may be gone. No fetch, `changes` or switch is needed.
      `git merge-base --is-ancestor <oid> HEAD` exits 0. A commit missing locally
      is a failed check.
 2. For a row at `ready`, set `baseline:` (from the board file), `implemented_by:`
-   and the row's status as in step 7 of the first pass.
+   and the row's status as in step 6 of the first pass.
 3. Review the item's own work: the diff from the baseline to the merge commit,
    plus any repair made here. Attribute other changes on the default branch by
    the ordinary rules, and leave them out. Test the current default branch.
 
 PASS or WARN: commit the fixes on the default branch with the guarded
 `git autocommit`; with none, make no commit. Then run `todo-board close <ID>` as
-above. Hold no dependent and switch nowhere. If the checkpoint committed, the
-report ends with `git push origin <default>` for the operator. A commit that
-fails or is blocked stops before `close` and fix ahead. The runbook is then, in
-this order: fix the cause, `git autocommit`, `git push origin <default>`,
-`todo-board close <ID>`.
+above. Hold no dependent. If the checkpoint committed, the report ends with
+`git push origin <default>` for the operator. A commit that fails or is blocked
+stops before `close` and fix ahead. The runbook is then, in this order: fix the
+cause, `git autocommit`, `git push origin <default>`, `todo-board close <ID>`.
 
 FAIL: commit nothing and keep the local fixes. Write the Corrections, then run
 `todo-board drop <ID>`. After it succeeds, the retry is an ordinary
@@ -312,17 +348,18 @@ the retry and leave the board file.
 ## Drop
 
 ```sh
-~/.claude/bin/todo-board drop <ID>
+~/Source/dotfiles/bin/todo-board drop <ID>
 ```
 
 It stops the gate, archives the cards, removes the clone and deletes the board
-file. Commits not yet pushed are lost. A branch or PR already on GitHub stays,
+file. A checkpoint worktree goes too, unless it holds uncommitted work. Commits
+not yet pushed from the host are lost. A branch or PR already on GitHub stays,
 and the output says so. When a push or PR had no clear outcome, it says to check
 there. `release` refuses while `todo/<ID>` is on `origin`, so the operator
 deletes that branch before the item is released again.
 
 Use it to take an item back from the board. `/todo-plan` runs it before planning
-a board item again.
+a board item again in full; re-auditing an unreleased item keeps its cards.
 
 ## Dispatch
 
@@ -333,11 +370,12 @@ a board item again.
 - `/todo-next <ID>` for such a row: when `released` is true, stop and name
   `todo-board drop <ID>` as the way to take it back. When false, run
   `todo-board drop <ID>` and dispatch as usual.
-- An `in progress` retry of an item with a board file runs only when
-  `git branch --show-current` prints the board file's `branch`. Otherwise stop
-  and name `git switch todo/<ID>`. First look up the PR as
+- An `in progress` retry of an item with a board file first looks up the PR as
   [Checkpoint](#checkpoint) does: when it is `MERGED`, build nothing, and say to
-  update the default branch and run `/todo-checkpoint <ID>` there.
+  update the default branch and run `/todo-checkpoint <ID>` there. When it is
+  `OPEN`, get the [worktree](#worktree) as the checkpoint's [Retry](#retry)
+  does, and make every edit and run every test and git command there. The
+  tracker and sidecars stay in the main checkout.
 - While the repo is on `todo/<other>`, `/todo-next` builds no other item: the
   work would be committed to `<other>`'s pull request.
 - `/todo-loop` neither builds, retries nor checkpoints an item with a board

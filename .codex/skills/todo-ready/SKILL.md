@@ -44,12 +44,15 @@ Find its row in `.local/TODO.md`, then act on its status:
    sits above this row. Any other unmet one does (missing, cyclic, external,
    not ready, or ordered later): keep `planned`, report it, and stop.
 
-   An ordering note saying the item waits for a pull request to merge is an
-   unmet external prerequisite. Run `gh pr view <url> --json state,mergeCommit`,
-   requesting approval for the network if the sandbox blocks it. Delete the note
-   only when the state is `MERGED` and
+   An unmerged pull request is an unmet external prerequisite. It is recorded
+   in an ordering note saying the item waits for it, or as an
+   `Unmerged PR: <url>` line in the retired prerequisite's
+   `.local/completed/<ID>.retired.md`. Check both. Run
+   `gh pr view <url> --json state,mergeCommit`, requesting approval for the
+   network if the sandbox blocks it. Delete the note and the line only when the
+   state is `MERGED` and
    `git merge-base --is-ancestor <mergeCommit.oid> <default branch>` exits 0 for
-   the local default branch. Otherwise, a failed query included, keep the note
+   the local default branch. Otherwise, a failed query included, keep the record
    and the status, release nothing, report it and stop. When only the commit is
    missing locally, ask the user to update the default branch.
 
@@ -60,8 +63,8 @@ is: never promote an unrelated item or the pending prerequisite.
 ## Release the cards
 
 Only when the plan has a `## Cards` section and
-`~/.claude/bin/todo-board status` prints `board: on`. With `board: off`, skip
-this section and never contact a host.
+`~/Source/dotfiles/bin/todo-board status` prints `board: on`. With
+`board: off`, skip this section and never contact a host.
 
 The board builds in a fresh clone of `origin`, one commit per card on
 `todo/<ID>`, and ends in a pull request.
@@ -72,7 +75,7 @@ to run `$todo-ready TODO=<ID>` again after it retires.
 Otherwise run, from the repository:
 
 ```sh
-~/.claude/bin/todo-board release <ID>
+~/Source/dotfiles/bin/todo-board release <ID>
 ```
 
 The command opens an SSH connection. If the sandbox blocks the network, request
@@ -96,7 +99,7 @@ host any other way.
 - The loop-safety result, and any pending prerequisite.
 - The row's priority and position, any queue changes, and the next eligible
   ready item.
-- When released: that `/todo-checkpoint <ID>` certifies the work once
-  `~/.claude/bin/todo-board results <ID>` shows `chain: passed`,
+- When released: that `$todo-checkpoint TODO=<ID>` certifies the work once
+  `~/Source/dotfiles/bin/todo-board results <ID>` shows `chain: passed`,
   which means its pull request was opened. When not released and there are no
   cards: that `/todo-next <ID>` runs it.

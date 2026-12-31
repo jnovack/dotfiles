@@ -153,6 +153,8 @@ an explicit assignment, report it and ask before changing that assignment.
 2. Check explicit prerequisites in active specs/plans and raw-item summaries;
    contextual references and file overlap alone are not blockers. A retired
    ID resolves through `.local/completed/`; verify its completion evidence.
+   One with an `Unmerged PR:` line is not yet satisfied
+   ([Prerequisite](#prerequisite)).
    A `done` row still awaits checkpoint and is not a satisfied prerequisite.
    Missing IDs, dependency cycles and unmet external conditions remain
    blockers; record them rather than guessing that they are resolved.
@@ -205,7 +207,9 @@ what this rule prevents.
   notes move to `.local/completed/<ID>.retired.md` beside its spec and plan.
   An item closed without a checkpoint (an operator decision, a
   superseded or dropped item, work done outside the todo flow) is retired
-  the same way. Don't keep it as a `done` row with a DONE summary.
+  the same way. Don't keep it as a `done` row with a DONE summary. If it has
+  a `.local/todos/<ID>.board.json`, run `todo-board drop <ID>` first, which
+  archives its cards.
   `done` only means awaiting checkpoint.
 - **Other repos' work goes to their list.** An item whose remaining work
   lives in another repo moves to that repo's `.local/TODO.md`, with its
@@ -299,15 +303,20 @@ would go stale every time an intermediate item changes.
 - Only tracker IDs go in the cell, including `done` rows still awaiting
   checkpoint. External conditions (a host, a secret, an operator decision)
   stay in `## Ordering notes`, which the cell does not replace.
-- **A note that an item waits for a pull request to merge is an unmet external
-  prerequisite**, whatever the row's status and whether the ID was given
-  explicitly or this is a retry. Run `gh pr view <url> --json
-  state,mergeCommit`. It is satisfied only when the state is `MERGED` and
+- **An unmerged pull request is an unmet external prerequisite**, whatever the
+  row's status and whether the ID was given explicitly or this is a retry. It is
+  recorded in two places, and both are checked: a dependent's ordering note that
+  it waits for the PR to merge, and an `Unmerged PR: <url>` line in the retired
+  prerequisite's `.local/completed/<ID>.retired.md`. The line also holds a
+  dependent added after the retirement, so while it stands a new dependent keeps
+  the retired ID in its cell and its spec's **Dependencies**. Run
+  `gh pr view <url> --json state,mergeCommit`. The PR is satisfied only when the
+  state is `MERGED` and
   `git merge-base --is-ancestor <mergeCommit.oid> <default branch>` exits 0 for
-  the local default branch. Then delete the note. Otherwise the item stays held:
-  not merged, a query that fails, or a commit missing locally, in which case ask
-  the operator to update the default branch. Work built without it would lack
-  the code it depends on.
+  the local default branch. Then delete the note and the line. Otherwise the
+  item stays held: not merged, a query that fails, or a commit missing locally,
+  in which case ask the operator to update the default branch. Work built without
+  it would lack the code it depends on.
 - Hard prerequisites only, as in step 2 of the queue policy: file overlap or a
   contextual mention is not a prerequisite.
 - The spec's **Dependencies** section is the authority once a spec exists; the
@@ -363,6 +372,15 @@ Reads the spec. Writes `<id>.plan.md` with a numbered implementation plan, a mod
 checklist. Bumps status to `planned`, and revises the `Effort` column if writing the concrete steps shows the item
 is bigger or smaller than the spec read.
 
+It stops while a prerequisite is built on the Kanban board and its pull request is not yet merged and pulled, because
+the plan would be anchored on code the default branch lacks. A chain built without the board can be planned up front.
+
+Run again on a `planned` or `ready` item, it re-audits the existing plan and cards against the current tree and repairs
+them in place, with no verification subagent and no Codex review unless it writes new cards. New cards are checked by a
+subagent and then by Codex on Sol, and a `ready` row goes back to `planned` until `/todo-ready` releases them. It plans
+in full again when you ask for that, or when the plan no longer covers the spec or its approach no longer works. A
+released board item is not audited.
+
 Anchors every cited path, symbol and signature against the current tree before writing, and records a `## Placement`
 section: where each new symbol lives and what existing code it reuses, with a rule of three on copies (see *Keeping
 the project cohesive*). It also writes a `## Tests` section: for each test, what it proves, its cases with concrete
@@ -408,7 +426,8 @@ missing field means `no`. The rules, with their reasons, are in
 - Size: both budgets apply to each card, or to the whole plan when it has no
   cards. About 200 authored lines or fewer, tests included, where literal and
   mechanical edits in any number of files count nothing and a docs-only card or
-  plan has no authored-line limit. 2,000 lines to read or fewer: a card counts
+  plan has no authored-line limit. On a card the 200 is a ceiling, and a new test
+  harness gets its own card. 2,000 lines to read or fewer: a card counts
   its delivered text (shared preamble, body, appended Verify line and fixed
   worker rules) plus the files or ranges it names, with a file that an earlier
   card creates or grows at its estimated size; a plan without cards counts the
@@ -499,6 +518,12 @@ external model session. When it finishes, run `/todo-checkpoint <id>`.
 
 Validates a completed item against the DoD. The ID is required — with no
 argument it lists the `done` and `in progress` items and stops.
+
+Codex (`$todo-checkpoint TODO=<ID>`) and Cline run this same command file
+through thin skills, so the rules here hold for all three. A board-built item
+is checked out in a worktree under `/tmp`, reviewed and fixed there, and its
+cards are archived when it passes; see
+[README.todo-board.md](README.todo-board.md#checkpoint).
 
 **It reviews whatever `/todo-next` has not already reviewed.** The main review happens in
 `/todo-next`, right after the implementer stops; this command reads the `reviewed:` SHA

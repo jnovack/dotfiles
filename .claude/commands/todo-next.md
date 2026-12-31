@@ -37,8 +37,10 @@ operator assignments; priority never substitutes for readiness.
 built on a Kanban board. Apply [Dispatch](../docs/README.todo-board.md#dispatch):
 default selection skips it, and an explicit ID stops or drops the cards first.
 An `in progress` retry of an item with that file runs only when its pull request is not
-merged and `git branch --show-current` prints the file's `branch`; Dispatch says what to
-report otherwise. With no such file, this does not apply.
+merged, and works in the item's worktree under `/tmp`: put that path in the
+implementer's prompt (either branch below) and give it to the reviewer, and make every
+edit, test and git command of the run there, with `.local/` left in the main checkout.
+With no such file, this does not apply.
 
 **A built branch holds one item.** When `git branch --show-current` prints `todo/<other>`
 and `<other>` is not the item to run, stop before any write. Name that branch and
@@ -65,7 +67,7 @@ Read `.local/todos/<id>.spec.md` and `.local/todos/<id>.plan.md`.
 Before dispatch (including explicit IDs and retries), verify prerequisites
 against current evidence. An explicit ID bypasses queue position only.
 Unresolved dependencies, cycles or external blockers stop dispatch. So does an
-ordering note saying the item waits for a pull request to merge, until the check in
+unmerged prerequisite pull request, until the check in
 [Prerequisite](../docs/README.todo-commands.md#prerequisite) clears it: this branch
 would lack the work the item builds on.
 

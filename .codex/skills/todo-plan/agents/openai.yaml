@@ -1,0 +1,4 @@
+interface:
+  display_name: "TODO Plan"
+  short_description: "Plan a specified TODO and write its cards"
+  default_prompt: "Use $todo-plan to write the implementation plan for a spec'd TODO."

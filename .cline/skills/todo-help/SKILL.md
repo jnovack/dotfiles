@@ -35,7 +35,7 @@ Claude's TODO commands, not a new Cline-only queue.
 | `/todo-plan ID` | Write its implementation plan |
 | `/todo-ready ID` | Approve readiness after dependency checks |
 | `/todo-next [ID]` | Implement one eligible item |
-| `/todo-checkpoint ID` | Direct you to Claude and stop, no writes |
+| `/todo-checkpoint ID` | Verify, review, fix and retire one item |
 | `/todo-loop` | Direct you to Claude and stop, no writes |
 | `/todo-help` | Display this reference |
 
@@ -64,10 +64,13 @@ independent of reasoning difficulty.
   otherwise direct review is disclosed. Claude's checkpoint reviews the full
   attributed change set, including untracked files, rather than trusting git
   snapshots.
-- Checkpoints and commits run in Claude Code; Cline's `/todo-checkpoint` and
-  `/todo-loop` only say so and stop. No skill pushes.
-- In Cline, run `/todo-next` one item at a time, then check it in Claude with
-  `/todo-checkpoint <ID>`.
+- `/todo-checkpoint` follows Claude's checkpoint command and is the only Cline
+  skill that commits, with `git autocommit`. `/todo-loop` only points to Claude
+  and stops. No skill pushes.
+- With a Kanban board, `/todo-plan` writes and pushes cards, `/todo-ready`
+  releases them, and `/todo-checkpoint` certifies the built branch in a worktree
+  under `/tmp` and archives the cards.
+- In Cline, run `/todo-next` one item at a time, then `/todo-checkpoint <ID>`.
 - Invoke in a repository with file-writing capability for tracking changes.
   If Cline's current mode blocks writes, switch to an appropriate mode before
   trying again; the skills do not change mode or permissions themselves.

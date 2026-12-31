@@ -11,7 +11,7 @@ The GitHub URLs are rewritten to a bare repo in the scratch directory by
 `url.insteadOf`, and git may use no protocol but `file`, so nothing here can
 reach GitHub.
 
-Run: python3 -B -m unittest discover -s .claude/bin -p 'test_todo_board.py'
+Run: python3 -B -m unittest discover -s tests -p 'test_todo_board.py'
 """
 from importlib.machinery import SourceFileLoader
 import importlib.util
@@ -25,8 +25,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-BIN = Path(__file__).resolve().parent
-RUN = BIN / "todo-board"
+RUN = Path(__file__).resolve().parents[1] / "bin" / "todo-board"
 ID = "FEAT-DEMO-01"
 BRANCH = f"todo/{ID}"
 BOT = "bot[bot] <1+bot[bot]@users.noreply.github.com>"
@@ -241,6 +240,7 @@ class BoardTest(unittest.TestCase):
         self.config = top / "config.json"
         self.db, self.ssh_log = top / "board.json", top / "ssh.log"
         self.origin, self.gh_pr_log = top / "origin.git", top / "gh-pr.log"
+        self.worktrees = top / "worktrees"
         self.gh_pr = self.host / ".hermes/skills/github-pr/scripts/gh-pr"
         self.gh_pr.parent.mkdir(parents=True)
         self.gh_pr.write_text(FAKE_GH_PR)
@@ -254,6 +254,7 @@ class BoardTest(unittest.TestCase):
             SSH_LOG=str(self.ssh_log), SYSTEMD_LOG=str(top / "systemd.log"),
             GHPR_LOG=str(self.gh_pr_log),
             TODO_BOARD_CONFIG=str(self.config), TODO_BOARD_INTERVAL="0",
+            TODO_BOARD_WORKTREES=str(self.worktrees),
             GIT_CONFIG_GLOBAL=str(self.git_config("gitconfig", self.origin)),
             GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
         self.configure(repos=[str(self.repo)], hermes=str(bin_dir / "hermes"))
@@ -293,8 +294,8 @@ class BoardTest(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env,
                               check=True, stdout=subprocess.PIPE, text=True).stdout
 
-    def run_board(self, *args):
-        return subprocess.run([sys.executable, str(RUN), *args], cwd=self.repo,
+    def run_board(self, *args, cwd=None):
+        return subprocess.run([sys.executable, str(RUN), *args], cwd=cwd or self.repo,
                               env=self.env, capture_output=True, text=True)
 
     def ok(self, *args):
@@ -329,7 +330,8 @@ class BoardTest(unittest.TestCase):
 
     def assert_off(self):
         self.assertIn("board: off", self.ok("status"))
-        for command in ("push", "release", "results", "changes", "close", "drop"):
+        for command in ("push", "release", "results", "changes", "worktree", "close",
+                        "drop"):
             self.assertEqual(self.run_board(command, ID).returncode, 2, command)
         self.assertFalse(self.ssh_log.exists(), "ssh ran with the board off")
 
@@ -359,6 +361,19 @@ class BoardTest(unittest.TestCase):
         self.assertTrue(first["body"].startswith("Shared goal."))
         self.assertIn("### Card 9: not a card", first["body"])
         self.assertNotIn("DoD", second["body"])
+
+    def test_a_card_gets_90_minutes_a_run(self):
+        # A local model can spend most of a run in generation gaps of 15
+        # minutes or more.
+        self.ok("push", ID)
+        log = Path(self.env["SYSTEMD_LOG"]).read_text()
+        self.assertEqual(log.count("--max-runtime 90m "), 2, log)
+
+    def test_the_chain_deadline_covers_every_run_of_every_card(self):
+        board = load_board()
+        one_card = 2 * 90 * 60 + board.VERIFY_TIMEOUT
+        self.assertEqual(board.chain_limit(1), one_card)
+        self.assertEqual(board.chain_limit(10), 10 * one_card)
 
     def test_push_again_archives_the_old_cards(self):
         self.ok("push", ID)
@@ -800,12 +815,14 @@ class BoardTest(unittest.TestCase):
         self.ok("release", ID)
         self.assertEqual(len(self.board()), 2)
 
-    def test_close_marks_cards_done_and_removes_the_host_copy(self):
+    def test_close_archives_the_cards_and_removes_the_host_copy(self):
         self.finish()
         self.set_status("t_1", "running")  # Hermes's reviewer holds it
         (self.host / "todo-board" / "todo-board").write_text("stale copy")
         self.ok("close", ID)
-        self.assertEqual({c["status"] for c in self.board().values()}, {"done"})
+        self.assertEqual({c["status"] for c in self.board().values()}, {"archived"})
+        log = self.log()  # done first, so the verdict is on the card
+        self.assertLess(log.rindex("hermes complete"), log.index("hermes archive"))
         self.assertEqual(list((self.host / "todo-board").glob("*/demo")), [])
         self.assertFalse(
             (self.repo / ".local" / "todos" / f"{ID}.board.json").exists())
@@ -1177,21 +1194,15 @@ class BoardTest(unittest.TestCase):
         self.git("push", "-q", "origin", "main")
         self.assertIn("approve: .envrc\n", self.ok("changes", ID))
 
-    def test_changes_screens_what_landed_here_since_release(self):
-        # The branch lacks it, so switching to the branch removes it.
+    def test_changes_lists_only_what_the_branch_built(self):
+        # Nothing here is switched, so what landed here since release stays.
         self.release()
         self.built("a.py")
-        for name, want in ((".claude/x", "approve"), (".Local/x", "refuse")):
-            with self.subTest(name):
-                (self.repo / name).parent.mkdir(exist_ok=True)
-                (self.repo / name).write_text("landed\n")
-                self.git("add", "-f", name)
-                self.git("commit", "-qm", "landed")
-                self.git("push", "-q", "origin", "main")
-                if want == "approve":
-                    self.assertIn(f"approve: {name}\n", self.ok("changes", ID))
-                else:
-                    self.assert_changes_refused("changes .local/")
+        (self.repo / ".envrc").write_text("landed\n")
+        self.git("add", "-f", ".envrc")
+        self.git("commit", "-qm", "landed")
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(self.ok("changes", ID).splitlines()[4:], ["changed: a.py"])
 
     def test_changes_screens_the_commit_it_names_when_origin_moves(self):
         self.release()
@@ -1212,6 +1223,122 @@ esac
         wrapper.unlink()
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin).strip(), later)
         self.assertEqual(out.splitlines()[3:], [f"tip: {tip}", "changed: a.py"])
+
+    # -- the checkpoint's worktree -----------------------------------------
+
+    def screened(self):
+        """A built branch that `changes` has listed; returns its tip."""
+        self.release()
+        tip = self.built("a.py")
+        self.ok("changes", ID)
+        return tip
+
+    def checkout(self, tip):
+        out = self.ok("worktree", ID, tip)
+        return Path(out.strip().removeprefix("worktree: "))
+
+    def current_branch(self, cwd=None):
+        return self.git("symbolic-ref", "--short", "HEAD", cwd=cwd).strip()
+
+    def test_worktree_checks_out_the_branch_and_leaves_the_main_checkout(self):
+        tip = self.screened()
+        (self.repo / "keep.txt").write_text("operator edit\n")
+        path = self.checkout(tip)
+        self.assertEqual(path.parent, self.worktrees)
+        self.assertEqual((self.current_branch(path), self.head(path)), (BRANCH, tip))
+        self.assertTrue((path / "a.py").is_file())
+        self.assertEqual(self.current_branch(), "main")
+        self.assertEqual((self.repo / "keep.txt").read_text(), "operator edit\n")
+        self.assertEqual((path / ".local" / ".gitignore").read_text(), "*\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_worktree_is_reused_with_its_uncommitted_work(self):
+        path = self.checkout(self.screened())
+        (path / "a.py").write_text("fix\n")
+        self.assertEqual(self.ok("worktree", ID), f"worktree: {path}\n")
+        self.assertEqual((path / "a.py").read_text(), "fix\n")
+
+    def test_worktree_comes_back_after_tmp_is_cleared(self):
+        tip = self.screened()
+        path = self.checkout(tip)
+        shutil.rmtree(self.worktrees)
+        proc = self.run_board("worktree", ID)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertEqual(self.checkout(tip), path)
+        self.assertEqual(self.head(path), tip)
+
+    def test_worktree_takes_only_the_screened_tip(self):
+        tip = self.screened()
+        for args in ((), (self.head(self.repo),), (tip[:12],)):
+            with self.subTest(args=args):
+                proc = self.run_board("worktree", ID, *args)
+                self.assertEqual(proc.returncode, 2, proc.stdout)
+                self.assertIn("changes", proc.stderr)
+        self.git("branch", BRANCH, "main")
+        proc = self.run_board("worktree", ID, tip)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("differs from origin's", proc.stderr)
+        self.assertFalse(self.worktrees.exists())
+
+    def test_worktree_refuses_a_link_where_its_directory_goes(self):
+        tip = self.screened()
+        elsewhere = self.repo.parent / "elsewhere"
+        elsewhere.mkdir()
+        self.worktrees.symlink_to(elsewhere)
+        proc = self.run_board("worktree", ID, tip)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_worktree_needs_a_released_item(self):
+        self.ok("push", ID)
+        proc = self.run_board("worktree", ID)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("not released", proc.stderr)
+
+    def test_only_worktree_takes_a_second_argument(self):
+        for command in ("push", "close", "changes"):
+            proc = self.run_board(command, ID, "extra")
+            self.assertEqual(proc.returncode, 2, command)
+            self.assertIn("Usage: todo-board", proc.stderr)
+        self.assertFalse(self.ssh_log.exists())
+
+    def test_close_from_the_worktree_removes_it_and_keeps_the_commits(self):
+        path = self.checkout(self.screened())
+        (path / "a.py").write_text("fix\n")
+        self.git("commit", "-qam", "fix: review", cwd=path)
+        fixed = self.head(path)
+        proc = self.run_board("close", ID, cwd=path)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"removed worktree {path}", proc.stdout)
+        self.assertFalse(path.exists() or self.board_path().exists())
+        self.assertEqual(self.git("rev-parse", BRANCH).strip(), fixed)
+
+    def test_close_forgets_a_worktree_that_tmp_lost(self):
+        path = self.checkout(self.screened())
+        shutil.rmtree(self.worktrees)
+        self.ok("close", ID)
+        self.assertNotIn(str(path), self.git("worktree", "list"))
+
+    def test_a_branch_switched_to_by_hand_is_used_where_it_is(self):
+        tip = self.screened()
+        self.git("switch", "-q", "--no-track", "-c", BRANCH, tip)
+        self.assertEqual(self.ok("worktree", ID), f"worktree: {self.repo}\n")
+        self.ok("close", ID)
+        self.assertEqual((self.current_branch(), self.head(self.repo)), (BRANCH, tip))
+
+    def test_close_and_drop_keep_a_worktree_with_uncommitted_work(self):
+        for command in ("close", "drop"):
+            with self.subTest(command):
+                tip = self.screened()
+                path = self.checkout(tip)
+                (path / "new.py").write_text("unfinished\n")
+                out = self.ok(command, ID)
+                self.assertIn(f"kept worktree {path}", out)
+                self.assertEqual((path / "new.py").read_text(), "unfinished\n")
+                self.assertFalse(self.board_path().exists())
+                self.git("worktree", "remove", "--force", str(path))
+                self.git("branch", "-qD", BRANCH)
+                self.git("push", "-q", "origin", f":{BRANCH}")
 
     # -- drop and close: what stays, and a removal that fails --------------
 

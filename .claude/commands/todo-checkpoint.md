@@ -14,8 +14,8 @@ place without executing it.
 path. The item's work is normally uncommitted, and the tree often also carries other
 items' or a refactor's uncommitted work and unrelated operator edits. Restore a probe by
 editing back. The one commit allowed is the guarded `git autocommit` in step 5, on PASS
-or WARN. The one branch change allowed is the `git switch` that
-[Checkpoint](../docs/README.todo-board.md#checkpoint) names for a board item.
+or WARN. Never switch branches: a board item's branch is checked out in the
+worktree that [Checkpoint](../docs/README.todo-board.md#checkpoint) creates.
 The one `stash` form allowed is exactly `git stash create`, run by this
 orchestrator (never the report-only reviewer) for validation probes the item's spec and
 plan explicitly require, in a freshly created disposable scratch clone. It never touches user work and never
@@ -88,8 +88,11 @@ they differ.
 
 **The board's items.** When `.local/todos/<id>.board.json` exists, apply
 [Checkpoint](../docs/README.todo-board.md#checkpoint) with this command. It looks up
-the item's pull request first, can switch to the built branch before the status check
-below, and changes the order of step 5. With no such file, this does not apply.
+the item's pull request first, checks the built branch out in a worktree under `/tmp`
+before the status check below, and changes step 5. With the PR open, every later step
+reads, tests, fixes and commits in that [worktree](../docs/README.todo-board.md#worktree),
+while `.local/` stays in the main checkout; give the step 2 reviewer both paths. With no
+such file, this does not apply.
 
 An ID argument is required. If none was provided: list every row in `.local/TODO.md`
 with status `done` or `in progress`, and every `ready` row that has a board
@@ -473,7 +476,8 @@ past, and the operator does not revisit completed items.
    the shared policy. Move the retired item's own ordering notes to
    `.local/completed/<id>.retired.md` and leave none behind
    ([Live work only](../docs/README.todo-commands.md#live-work-only)).
-   For a board item whose PR is open, first hold its dependents as
+   For a board item whose PR is open, first record the PR link and hold its
+   dependents as
    [Outcome with the PR open](../docs/README.todo-board.md#outcome-with-the-pr-open)
    says: the default branch lacks the work until the PR merges.
    Rewrite other items' notes that named it to their current state, from
@@ -503,6 +507,8 @@ past, and the operator does not revisit completed items.
      any release note or consumer note the plan's DoD requires. Do not
      append to a message left over from earlier work. Add no AI
      attribution.
+   - For a board item with a worktree, run the guard and the alias inside it,
+     with the message in the worktree's own `.local/COMMIT-MSG.txt`.
    - Run `git autocommit` (`git add -A`, commit with the message file, then
      delete it). Do not substitute `git add` or `git commit`; they are
      denied.
@@ -520,9 +526,10 @@ past, and the operator does not revisit completed items.
    - Never commit on FAIL. Failed work stays uncommitted for the retry.
 
 7. **Close the board item**, only if `.local/todos/<id>.board.json` exists and item 6
-   committed or had nothing to commit. Run `~/.claude/bin/todo-board close <id>`, then,
-   with the PR open, `git switch` to the default branch. What a failure of either means
-   is in [Checkpoint](../docs/README.todo-board.md#checkpoint).
+   committed or had nothing to commit. Run `~/Source/dotfiles/bin/todo-board close <id>`.
+   It marks the item's cards done, archives them and removes the worktree. Report
+   whether the cards were archived; what a failure means is in
+   [Checkpoint](../docs/README.todo-board.md#checkpoint).
 
 **Other rows may cite this ID** — items routinely reference each other for context or
 sequencing. Those references stay valid: the spec and plan are in `.local/completed/`,
@@ -536,10 +543,10 @@ priority escalation; leave dependents blocked and do not execute them.
 ### 6 — Fix ahead: audit and repair the next item's plan
 
 Run this only when the result is PASS or WARN and the step 5 commit succeeded or
-had nothing to commit, and for a board item with an open PR once the switch to the
-default branch succeeded. Skip it on FAIL (the item goes back to `/todo-next` and the
+had nothing to commit. Skip it on FAIL (the item goes back to `/todo-next` and the
 tree is not settled), on a failed commit or one its guard skipped, and when there is
-no target. Say which in the report.
+no target. Say which in the report. It runs in the main checkout, which for a board
+item with an open PR lacks that item's work.
 
 **Targets:** recompute from the reassessed queue: the first eligible `ready` item
 in the table after retirement, plus any
@@ -607,6 +614,7 @@ after the run costs a failed checkpoint.
  <one line per optional item, if any>
  Commit           <short sha> / NOTHING TO COMMIT / SKIPPED / FAILED — [subject | unattributed paths | error] (PASS/WARN only)
  Next-item plan   REPAIRED / NO CHANGES / SKIPPED — [ids; N corrections; status changes | reason skipped]
+ Board cards      ARCHIVED / NOT ARCHIVED — [error] (board items only)
 ───────────────────────────────────────
  Overall:  PASS — item is complete
         or FAIL — [N] criteria not met
